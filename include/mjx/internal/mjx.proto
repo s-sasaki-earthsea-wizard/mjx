@@ -103,6 +103,10 @@ message PublicObservation {
   Score init_score = 3;  // public info
   repeated uint32 dora_indicators = 4;  // len(dora_indicators) = 1 + # of Kan
   repeated Event events = 5;
+  // Washizu mahjong: transparent closed tiles of each player, indexed by seat.
+  // Filled only in Observation; always empty in State to keep Tenhou mjlog
+  // compatibility.
+  repeated Hand visible_hands = 6;
 }
 
 message Hand {

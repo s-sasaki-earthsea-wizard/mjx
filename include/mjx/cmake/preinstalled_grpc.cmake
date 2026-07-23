@@ -1,6 +1,12 @@
 set(protobuf_MODULE_COMPATIBLE TRUE)
 find_package(Threads REQUIRED)
-find_package(Protobuf CONFIG REQUIRED)
+# Distro protobuf packages (e.g. Ubuntu 24.04) ship no CMake config file,
+# so fall back to the FindProtobuf module, which also defines
+# protobuf::libprotobuf since CMake 3.9.
+find_package(Protobuf CONFIG)
+if(NOT Protobuf_FOUND)
+  find_package(Protobuf REQUIRED)
+endif()
 find_package(gRPC CONFIG REQUIRED)
 
 message(STATUS "Using Protobuf ${Protobuf_VERSION}")

@@ -37,6 +37,18 @@ cpp-build: build
 cpp-test: build
 	./build/tests_cpp/mjx_tests_cpp
 
+DOCKER_CPP_IMAGE = mjx-cpp
+DOCKER_CPP_RUN = docker run --rm -v $(CURDIR):/work -e HOME=/tmp --user $(shell id -u):$(shell id -g) $(DOCKER_CPP_IMAGE)
+
+docker-cpp-image:
+	docker build -t $(DOCKER_CPP_IMAGE) -f docker/Dockerfile.cpp .
+
+docker-cpp-build: docker-cpp-image
+	$(DOCKER_CPP_RUN) bash -c "cmake -S /work -B /work/docker-build -DMJX_BUILD_BOOST=OFF -DMJX_BUILD_GRPC=OFF -DMJX_BUILD_TESTS=ON && cmake --build /work/docker-build -j"
+
+docker-cpp-test: docker-cpp-build
+	$(DOCKER_CPP_RUN) /work/docker-build/tests_cpp/mjx_tests_cpp
+
 cpp-fmt:
 	clang-format -i include/mjx/*.h include/mjx/*.cpp
 	clang-format -i include/mjx/internal/*.h include/mjx/internal/*.cpp
@@ -64,4 +76,4 @@ py-check:
 	flake8 --config pyproject.toml --ignore E203,E501,W503 mjx # tests_py examples scripts
 	# mypy --config pyproject.toml mjx
 
-.PHONY: clean cpp-build cpp-test cpp-fmt py-fmt py-check py-test
+.PHONY: clean cpp-build cpp-test cpp-fmt docker-cpp-image docker-cpp-build docker-cpp-test py-fmt py-check py-test

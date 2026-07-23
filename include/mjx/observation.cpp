@@ -42,10 +42,13 @@ bool Observation::operator!=(const Observation& other) const noexcept {
 std::vector<std::vector<int>> Observation::ToFeatures2D(
     const std::string& version) const noexcept {
   auto obs = internal::Observation(proto_);
-  assert(version == "mjx-small-v0" || version == "han22-v0");
+  assert(version == "mjx-small-v0" || version == "han22-v0" ||
+         version == "washizu-v0");
   if (version == "mjx-small-v0")
     return obs.ToFeaturesSmallV0();
-  else if (version == "han22-v0")
+  else if (version == "washizu-v0")
+    return obs.ToFeaturesWashizuV0();
+  else
     return obs.ToFeaturesHan22V0();
 }
 

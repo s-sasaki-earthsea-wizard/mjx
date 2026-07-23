@@ -4,6 +4,7 @@
 
 #include "mjx/hand.h"
 #include "mjx/internal/mjx.grpc.pb.h"
+#include "mjx/internal/tile.h"
 #include "mjx/internal/utils.h"
 #include "mjx/internal/yaku_evaluator.h"
 
@@ -64,6 +65,16 @@ Observation::Observation(AbsolutePos who, const mjxproto::State &state) {
       state.private_observations(ToUType(who)));
   if (state.has_round_terminal())
     proto_.mutable_round_terminal()->CopyFrom(state.round_terminal());
+  // Washizu mahjong: expose the transparent closed tiles of every player.
+  // Filled only here so that State stays byte-compatible with Tenhou mjlog.
+  for (const auto &private_observation : state.private_observations()) {
+    auto *visible_hand =
+        proto_.mutable_public_observation()->add_visible_hands();
+    for (const auto tile_id : private_observation.curr_hand().closed_tiles()) {
+      if (Tile(tile_id).IsTransparent())
+        visible_hand->add_closed_tiles(tile_id);
+    }
+  }
 }
 
 bool Observation::has_legal_action() const {
@@ -230,6 +241,38 @@ std::vector<std::vector<int>> Observation::ToFeaturesSmallV0() const {
     }
   }
 
+  return feature;
+}
+
+std::vector<std::vector<int>> Observation::ToFeaturesWashizuV0() const {
+  // han22-v0 planes (93) followed by Washizu visible-hand planes (16):
+  // for each seat in relative order from the observer, 3 count planes
+  // for the transparent closed tiles and 1 red five plane.
+  constexpr int kHan22Rows = 93;
+  constexpr int kRowsPerSeat = 4;
+  constexpr int kNumTileType = 34;
+  auto feature = ToFeaturesHan22V0();
+  feature.resize(kHan22Rows + kRowsPerSeat * 4,
+                 std::vector<int>(kNumTileType, 0));
+
+  const int obs_who = proto_.who();
+  const auto &visible_hands = proto_.public_observation().visible_hands();
+  for (int seat = 0; seat < visible_hands.size(); ++seat) {
+    const int seat_offset =
+        kHan22Rows + kRowsPerSeat * ((seat - obs_who + 4) % 4);
+    for (auto t : visible_hands[seat].closed_tiles()) {
+      int tile_type = Tile(t).TypeUint();
+      for (int i = 0; i < kRowsPerSeat - 1; ++i) {
+        if (feature[seat_offset + i][tile_type] == 0) {
+          feature[seat_offset + i][tile_type] = 1;
+          break;
+        }
+      }
+      if (Tile(t).IsRedFive()) {
+        feature[seat_offset + kRowsPerSeat - 1][tile_type] = 1;
+      }
+    }
+  }
   return feature;
 }
 

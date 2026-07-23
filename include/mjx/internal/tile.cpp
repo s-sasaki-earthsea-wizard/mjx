@@ -138,6 +138,14 @@ bool Tile::IsRedFive() const {
   return Id() == 16 || Id() == 52 || Id() == 88;
 }
 
+bool Tile::IsTransparent() const {
+  // TODO: switch depending on rule
+  // Washizu mahjong: 3 of 4 copies of each tile type are transparent.
+  // The opaque copy is offset 3, which never collides with red fives
+  // (offset 0).
+  return Offset() != 3;
+}
+
 bool Tile::operator==(const Tile &right) const noexcept {
   return tile_id_ == right.tile_id_;
 }

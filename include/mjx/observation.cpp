@@ -131,6 +131,18 @@ int Observation::round() const noexcept {
   return proto_.public_observation().init_score().round();
 }
 
+std::vector<std::vector<int>> Observation::visible_hands() const noexcept {
+  std::vector<std::vector<int>> hands;
+  for (const auto& hand : proto_.public_observation().visible_hands()) {
+    std::vector<int> tiles;
+    for (auto t : hand.closed_tiles()) {
+      tiles.push_back(t);
+    }
+    hands.push_back(std::move(tiles));
+  }
+  return hands;
+}
+
 std::string Observation::AddLegalActions(const std::string& obs_json) {
   auto obs = Observation(obs_json);
   mjxproto::Observation obs_proto = obs.proto();

@@ -54,6 +54,21 @@ class Observation:
         assert self._cpp_obj is not None
         return Hand._from_cpp_obj(self._cpp_obj.curr_hand())  # type: ignore
 
+    def visible_hands(self) -> List[List[Tile]]:
+        """Transparent closed tiles of every player (Washizu mahjong).
+
+        Returns:
+            A list indexed by absolute seat (dealer order, not relative to
+            the observer) whose elements are the transparent closed tiles
+            of that seat. Empty when the game has no visible hands
+            (i.e., regular mahjong).
+        """
+        assert self._cpp_obj is not None
+        return [
+            [Tile(t) for t in tiles]
+            for tiles in self._cpp_obj.visible_hands()  # type: ignore
+        ]
+
     def legal_actions(self) -> List[Action]:
         assert self._cpp_obj is not None
         return [Action._from_cpp_obj(cpp_obj) for cpp_obj in self._cpp_obj.legal_actions()]  # type: ignore

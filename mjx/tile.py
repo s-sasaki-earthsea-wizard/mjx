@@ -58,6 +58,13 @@ class Tile:
         # m5, p5, s5
         return self._id in [16, 52, 88]
 
+    def is_transparent(self) -> bool:
+        # Washizu mahjong: 3 of 4 copies of each tile type are transparent.
+        # The opaque copy is offset 3, which never collides with red fives
+        # (offset 0). Keep in sync with Tile::IsTransparent in
+        # include/mjx/internal/tile.cpp.
+        return self._id % 4 != 3
+
     def num(self) -> Optional[int]:
         if self._id >= 108:  # ew(0)
             return None

@@ -4,6 +4,7 @@
 
 #include "mjx/hand.h"
 #include "mjx/internal/mjx.grpc.pb.h"
+#include "mjx/internal/tile.h"
 #include "mjx/internal/utils.h"
 #include "mjx/internal/yaku_evaluator.h"
 
@@ -64,6 +65,16 @@ Observation::Observation(AbsolutePos who, const mjxproto::State &state) {
       state.private_observations(ToUType(who)));
   if (state.has_round_terminal())
     proto_.mutable_round_terminal()->CopyFrom(state.round_terminal());
+  // Washizu mahjong: expose the transparent closed tiles of every player.
+  // Filled only here so that State stays byte-compatible with Tenhou mjlog.
+  for (const auto &private_observation : state.private_observations()) {
+    auto *visible_hand =
+        proto_.mutable_public_observation()->add_visible_hands();
+    for (const auto tile_id : private_observation.curr_hand().closed_tiles()) {
+      if (Tile(tile_id).IsTransparent())
+        visible_hand->add_closed_tiles(tile_id);
+    }
+  }
 }
 
 bool Observation::has_legal_action() const {

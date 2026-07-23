@@ -33,6 +33,43 @@ TEST(internal_observation, hand) {
             "m5,m6,m7,p9,p9,s1,s2,s3,s4,s5,s6,[ww,ww,ww]");
 }
 
+TEST(internal_observation, visible_hands) {
+  auto GetLastJsonLine = [](const std::string &filename) {
+    auto json_path = std::string(TEST_RESOURCES_DIR) + "/json/" + filename;
+    std::ifstream ifs(json_path, std::ios::in);
+    std::string buf, json_line;
+    while (!ifs.eof()) {
+      std::getline(ifs, buf);
+      if (buf.empty()) break;
+      json_line = buf;
+    }
+    return json_line;
+  };
+
+  auto state = State(GetLastJsonLine("obs-draw-tsumo.json"));
+  // State::proto() returns by value; keep a copy alive for the loops below
+  const auto state_proto = state.proto();
+  // State itself must stay free of visible_hands to keep Tenhou mjlog
+  // compatibility
+  EXPECT_EQ(state_proto.public_observation().visible_hands_size(), 0);
+
+  for (const auto &[player_id, observation] : state.CreateObservations()) {
+    const auto &public_obs = observation.proto().public_observation();
+    ASSERT_EQ(public_obs.visible_hands_size(), 4);
+    for (int seat = 0; seat < 4; ++seat) {
+      std::vector<std::uint32_t> expected;
+      for (const auto tile_id :
+           state_proto.private_observations(seat).curr_hand().closed_tiles())
+        if (Tile(tile_id).IsTransparent()) expected.push_back(tile_id);
+      const auto &visible_hand = public_obs.visible_hands(seat);
+      ASSERT_EQ(visible_hand.closed_tiles_size(), expected.size());
+      for (int i = 0; i < expected.size(); ++i)
+        EXPECT_EQ(visible_hand.closed_tiles(i), expected[i]);
+      EXPECT_EQ(visible_hand.opens_size(), 0);
+    }
+  }
+}
+
 TEST(internal_observation, current_hand) {
   const std::vector<std::shared_ptr<Agent>> agents = {
       std::make_shared<AgentLocal>("agent01",

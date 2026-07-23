@@ -231,3 +231,51 @@ def test_mjx_small_v0():
     features = obs.to_features("mjx-small-v0")
     assert features.shape == (16, 34)
     # TODO: add further tests
+
+
+washizu_json_str = '{"publicObservation":{"playerIds":["player_2","player_1","player_0","player_3"],"initScore":{"tens":[25000,25000,25000,25000]},"doraIndicators":[101],"events":[{"type":"EVENT_TYPE_DRAW"}]},"privateObservation":{"initHand":{"closedTiles":[24,3,87,124,37,42,58,134,92,82,122,18,117]},"drawHistory":[79],"currHand":{"closedTiles":[3,18,24,37,42,58,79,82,87,92,117,122,124,134]}},"legalActions":[{"tile":3},{"tile":18},{"tile":24},{"tile":37},{"tile":42},{"tile":58},{"type":"ACTION_TYPE_TSUMOGIRI","tile":79},{"tile":82},{"tile":87},{"tile":92},{"tile":117},{"tile":122},{"tile":124},{"tile":134}]}'
+
+
+def test_washizu_v0_without_visible_hands():
+    # Observations without visibleHands (e.g. ordinary Tenhou logs) must
+    # still produce the full washizu-v0 shape with empty visible planes.
+    obs = Observation(washizu_json_str)
+    feature = obs.to_features("washizu-v0")
+
+    assert feature.shape == (109, 34)
+    assert (feature[:93] == obs.to_features("han22-v0")).all()
+    assert not feature[93:].any()
+
+
+def test_washizu_v0_visible_hand_planes():
+    obs = Observation(washizu_json_str)
+    proto = obs.to_proto()
+
+    # Transparent tiles (tile_id % 4 != 3) revealed by each seat:
+    # two 5m (one red) + one 6m / red 5p / nothing / all three red dragons
+    visible = [[16, 17, 20], [52], [], [132, 133, 134]]
+    for tiles in visible:
+        proto.public_observation.visible_hands.add().closed_tiles.extend(tiles)
+    obs = Observation.from_proto(proto)
+
+    feature = obs.to_features("washizu-v0")
+    assert feature.shape == (109, 34)
+
+    # The first 93 rows must be identical to han22-v0
+    assert (feature[:93] == obs.to_features("han22-v0")).all()
+
+    # Visible-hand planes: 3 count planes + 1 red five plane per seat,
+    # in relative order from the observer
+    red_five_ids = (16, 52, 88)
+    who = proto.who  # 0
+    for seat, tiles in enumerate(visible):
+        offset = 93 + 4 * ((seat - who + 4) % 4)
+        counts = [0] * 34
+        reds = [0] * 34
+        for tile_id in tiles:
+            counts[tile_id // 4] += 1
+            if tile_id in red_five_ids:
+                reds[tile_id // 4] = 1
+        for t in range(34):
+            assert feature[offset : offset + 3, t].sum() == counts[t]
+            assert feature[offset + 3][t] == reds[t]

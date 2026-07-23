@@ -29,3 +29,4 @@ workspace/suphx-reward-shaping/check/*
 .DS_Store
 .vscode/
 .python_version
+washizu_logs/

@@ -49,6 +49,23 @@ docker-cpp-build: docker-cpp-image
 docker-cpp-test: docker-cpp-build
 	$(DOCKER_CPP_RUN) /work/docker-build/tests_cpp/mjx_tests_cpp
 
+DOCKER_PY_IMAGE = mjx-py
+DOCKER_PY_RUN = docker run --rm -v $(CURDIR):/work -e HOME=/tmp --user $(shell id -u):$(shell id -g) $(DOCKER_PY_IMAGE)
+DOCKER_PY_PATH = PYTHONPATH=/work:/work/docker-build/pylib
+
+docker-py-image:
+	docker build -t $(DOCKER_PY_IMAGE) -f docker/Dockerfile.py .
+
+docker-py-proto: docker-py-image
+	$(DOCKER_PY_RUN) python -m grpc_tools.protoc -I include/mjx/internal --python_out=./mjxproto/ --grpc_python_out=./mjxproto/ --mypy_out=./mjxproto/ mjx.proto
+
+docker-py-build: docker-py-image
+	git submodule update --init pybind11
+	$(DOCKER_PY_RUN) bash -c "MJX_BUILD_BOOST=OFF MJX_BUILD_GRPC=OFF python setup.py build_ext --build-lib docker-build/pylib"
+
+docker-py-test: docker-py-build
+	$(DOCKER_PY_RUN) bash -c "$(DOCKER_PY_PATH) python -m pytest tests_py --import-mode=importlib"
+
 cpp-fmt:
 	clang-format -i include/mjx/*.h include/mjx/*.cpp
 	clang-format -i include/mjx/internal/*.h include/mjx/internal/*.cpp

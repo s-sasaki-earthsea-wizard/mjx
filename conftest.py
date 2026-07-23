@@ -1,10 +1,5 @@
-def pytest_ignore_collect(path):
-    if "pb2" in str(path):
+def pytest_ignore_collect(collection_path):
+    ignored = ("pb2", "main.py", "pybind11", "external")
+    if any(pattern in str(collection_path) for pattern in ignored):
         return True
-    if "main.py" in str(path):
-        return True
-    if "pybind11" in str(path):
-        return True
-    if "external" in str(path):
-        return True
-    return False
+    return None

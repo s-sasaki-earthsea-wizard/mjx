@@ -176,3 +176,35 @@ def testMjxEnvRoundDone():
     for _, obs in obs_dict.items():
         assert len(obs.legal_actions()) == 1
         assert obs.legal_actions()[0].type() == mjx.ActionType.DUMMY
+
+
+def test_washizu_visible_hands():
+    """Observations from a live game expose the transparent tiles of all seats."""
+    random_agent = mjx.agents.RandomDebugAgent()
+    random.seed(1234)
+    env = mjx.env.MjxEnv()
+    obs_dict = env.reset(1234)
+
+    steps = 0
+    while not env.done() and steps < 30:
+        state_proto = env.state().to_proto()
+        expected = [
+            [t for t in p.curr_hand.closed_tiles if t % 4 != 3]
+            for p in state_proto.private_observations
+        ]
+        for _, obs in obs_dict.items():
+            assert "visibleHands" in obs.to_json()
+            proto = obs.to_proto()
+            hands = proto.public_observation.visible_hands
+            assert len(hands) == 4
+            for seat in range(4):
+                assert list(hands[seat].closed_tiles) == expected[seat]
+                assert len(hands[seat].opens) == 0
+            # The observer's own visible hand matches their private hand
+            own = proto.private_observation.curr_hand.closed_tiles
+            assert list(hands[proto.who].closed_tiles) == [t for t in own if t % 4 != 3]
+        action_dict = {}
+        for agent, obs in obs_dict.items():
+            action_dict[agent] = random_agent.act(obs)
+        obs_dict = env.step(action_dict)
+        steps += 1

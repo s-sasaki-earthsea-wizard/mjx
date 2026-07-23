@@ -229,6 +229,7 @@ class PublicObservation(google.protobuf.message.Message):
     INIT_SCORE_FIELD_NUMBER: builtins.int
     DORA_INDICATORS_FIELD_NUMBER: builtins.int
     EVENTS_FIELD_NUMBER: builtins.int
+    VISIBLE_HANDS_FIELD_NUMBER: builtins.int
     game_id: builtins.str
     @property
     def player_ids(self) -> google.protobuf.internal.containers.RepeatedScalarFieldContainer[builtins.str]:
@@ -241,6 +242,12 @@ class PublicObservation(google.protobuf.message.Message):
         """len(dora_indicators) = 1 + # of Kan"""
     @property
     def events(self) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[global___Event]: ...
+    @property
+    def visible_hands(self) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[global___Hand]:
+        """Washizu mahjong: transparent closed tiles of each player, indexed by seat.
+        Filled only in Observation; always empty in State to keep Tenhou mjlog
+        compatibility.
+        """
     def __init__(
         self,
         *,
@@ -249,9 +256,10 @@ class PublicObservation(google.protobuf.message.Message):
         init_score: global___Score | None = ...,
         dora_indicators: collections.abc.Iterable[builtins.int] | None = ...,
         events: collections.abc.Iterable[global___Event] | None = ...,
+        visible_hands: collections.abc.Iterable[global___Hand] | None = ...,
     ) -> None: ...
     def HasField(self, field_name: typing_extensions.Literal["init_score", b"init_score"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing_extensions.Literal["dora_indicators", b"dora_indicators", "events", b"events", "game_id", b"game_id", "init_score", b"init_score", "player_ids", b"player_ids"]) -> None: ...
+    def ClearField(self, field_name: typing_extensions.Literal["dora_indicators", b"dora_indicators", "events", b"events", "game_id", b"game_id", "init_score", b"init_score", "player_ids", b"player_ids", "visible_hands", b"visible_hands"]) -> None: ...
 
 global___PublicObservation = PublicObservation
 

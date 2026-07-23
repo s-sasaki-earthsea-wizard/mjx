@@ -1,6 +1,8 @@
 """Run Washizu mahjong self-play, save round records and analyze them.
 
-- Plays full games with RuleBasedAgent (which ignores transparent tiles).
+- Plays full games with a selectable agent (--agent):
+  rule-based (default, ignores transparent tiles), shanten, or
+  washizu-defensive (avoids discarding into visible waits).
 - Saves one State json per round (the full game record) under --save-dir.
 - Renders the final board of each round as SVG for quick replay viewing.
 - Detects deal-ins (ron) against a winner whose closed hand was fully
@@ -19,7 +21,13 @@ from google.protobuf import json_format
 
 import mjx
 import mjxproto
-from mjx.agents import RuleBasedAgent
+from mjx.agents import RuleBasedAgent, ShantenAgent, WashizuDefensiveAgent
+
+AGENTS = {
+    "rule-based": RuleBasedAgent,
+    "shanten": ShantenAgent,
+    "washizu-defensive": WashizuDefensiveAgent,
+}
 
 TRANSPARENT_COPIES = 3  # copies 0-2 of each tile type are transparent
 
@@ -29,9 +37,9 @@ def is_transparent(tile_id: int) -> bool:
     return tile_id % 4 != TRANSPARENT_COPIES
 
 
-def run_games(num_games: int, save_dir: str, seed: int, render_svg: bool):
+def run_games(num_games: int, save_dir: str, seed: int, render_svg: bool, agent_name: str):
     os.makedirs(save_dir, exist_ok=True)
-    agent = RuleBasedAgent()
+    agent = AGENTS[agent_name]()
     env = mjx.MjxEnv()
     record_paths = []
     for game in range(num_games):
@@ -98,10 +106,12 @@ def main():
     parser.add_argument("--save-dir", default="washizu_logs")
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--no-svg", action="store_true")
+    parser.add_argument("--agent", choices=sorted(AGENTS), default="rule-based")
     args = parser.parse_args()
 
     record_paths = run_games(
-        args.games, args.save_dir, args.seed, render_svg=not args.no_svg
+        args.games, args.save_dir, args.seed, render_svg=not args.no_svg,
+        agent_name=args.agent,
     )
     analyze_deal_ins(record_paths)
 

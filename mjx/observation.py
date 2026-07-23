@@ -109,7 +109,7 @@ class Observation:
         show_svg(observation, target_idx=view_idx)
 
     def to_features(self, feature_name: str):
-        assert feature_name in ("mjx-small-v0", "han22-v0", "mjx-large-v0")
+        assert feature_name in ("mjx-small-v0", "han22-v0", "washizu-v0", "mjx-large-v0")
         assert self._cpp_obj is not None
 
         if feature_name == "mjx-large-v0":
@@ -117,7 +117,7 @@ class Observation:
             return feature
 
         # TODO: use ndarray in C++ side
-        if feature_name == "han22-v0":
+        if feature_name in ("han22-v0", "washizu-v0"):
             feature = np.array(self._cpp_obj.to_features_2d(feature_name), dtype=np.bool8)  # type: ignore
             return feature
         feature = np.array(self._cpp_obj.to_features_2d(feature_name), dtype=np.int32)  # type: ignore

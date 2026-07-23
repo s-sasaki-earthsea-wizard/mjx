@@ -19,11 +19,11 @@ def dwg_add(
     txt: str,
     rotate: bool = False,
     is_red: bool = False,
-    transparent: bool = False,
+    stolen: bool = False,
     highliting: bool = False,
 ):
     opacity = 1.0
-    if transparent:
+    if stolen:
         opacity = 0.5
 
     highlight_fill = "black"
@@ -320,6 +320,18 @@ def _make_svg(
         # hand
         for j, hand in enumerate(hands[i]):
             hand_txt = hand[0]
+            if hand[2].is_open and hand[2].is_transparent:
+                # Washizu: tint see-through tiles (visible to everyone).
+                # Rect matches the glyph bbox of GL-MahjongTile at font-size 50
+                # (units/em 1000, x: 30-610, y: -35-795).
+                pai[i].add(
+                    dwg.rect(
+                        insert=(left_margin + j * char_width + 1.5, 770 - 39.75),
+                        size=(29.0, 41.5),
+                        fill="rgb(170,215,255)",
+                        rx=3,
+                    )
+                )
             dwg_add(
                 dwg,
                 pai[i],
@@ -341,7 +353,7 @@ def _make_svg(
                     discard_txt,
                     rotate=True,
                     is_red=discard[1],
-                    transparent=discard[2].is_transparent,  # 鳴かれた
+                    stolen=discard[2].is_stolen,  # 鳴かれた
                     highliting=discard[2].is_highlighting and highlight_last_event,
                 )
 
@@ -352,7 +364,7 @@ def _make_svg(
                         (535 + (j // 6) * char_height, -307 - (j % 6) * char_width),
                         "\U0001F02B",
                         rotate=True,
-                        transparent=discard[2].is_transparent,
+                        stolen=discard[2].is_stolen,
                         highliting=discard[2].is_highlighting and highlight_last_event,
                     )
 
@@ -366,7 +378,7 @@ def _make_svg(
                     ),
                     discard_txt,
                     is_red=discard[1],
-                    transparent=discard[2].is_transparent,
+                    stolen=discard[2].is_stolen,
                     highliting=discard[2].is_highlighting and highlight_last_event,
                 )
 
@@ -379,7 +391,7 @@ def _make_svg(
                             570 + (j // 6) * char_height,
                         ),
                         "\U0001F02B",
-                        transparent=discard[2].is_transparent,
+                        stolen=discard[2].is_stolen,
                         highliting=discard[2].is_highlighting and highlight_last_event,
                     )
             else:
@@ -389,7 +401,7 @@ def _make_svg(
                     (304 + (j % 6) * char_width, 570 + (j // 6) * char_height),
                     discard_txt,
                     is_red=discard[1],
-                    transparent=discard[2].is_transparent,
+                    stolen=discard[2].is_stolen,
                     highliting=discard[2].is_highlighting and highlight_last_event,
                 )
 
@@ -399,7 +411,7 @@ def _make_svg(
                         pai[i],
                         (304 + (j % 6) * char_width, 570 + (j // 6) * char_height),
                         "\U0001F02B",
-                        transparent=discard[2].is_transparent,
+                        stolen=discard[2].is_stolen,
                         highliting=discard[2].is_highlighting and highlight_last_event,
                     )
 

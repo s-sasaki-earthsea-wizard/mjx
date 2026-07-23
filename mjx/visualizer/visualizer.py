@@ -39,7 +39,9 @@ class Tile(_Tile):
         self.is_open: bool = is_open  # 表向きか（自分の手牌以外は基本的に裏）
         self.is_tsumogiri: bool = is_tsumogiri  # ツモ切り表示にするかどうか
         self.with_riichi: bool = with_riichi  # 横向きにするかどうか
-        self.is_transparent: bool = False  # 鳴かれた牌は透明にして河に表示
+        self.is_stolen: bool = False  # 鳴かれた牌は透明にして河に表示
+        # Washizu mahjong: copies 0-2 of each tile kind are see-through
+        self.is_transparent: bool = tile_id % 4 != 3
         self.is_highlighting: bool = highlighting  # 最後のアクションをハイライト表示
 
 
@@ -98,7 +100,7 @@ class MahjongTable:
         all = 136 - 14
         for p in self.players:
             for t_u in p.tile_units:
-                all -= len([tile for tile in t_u.tiles if not tile.is_transparent])
+                all -= len([tile for tile in t_u.tiles if not tile.is_stolen])
         return all
 
     def check_num_tiles(self) -> bool:
@@ -295,7 +297,7 @@ class MahjongTable:
                         for _discard in _p.tile_units
                         if _discard.tile_unit_type == EventType.DISCARD
                     ][0]
-                    discard.tiles[-1].is_transparent = True
+                    discard.tiles[-1].is_stolen = True
                     table.latest_tile = discard.tiles[-1].id()
 
             elif eve.type in [
@@ -352,7 +354,7 @@ class MahjongTable:
                     p_from = table.players[idx_from]
                     for p_from_t_u in p_from.tile_units:
                         if p_from_t_u.tile_unit_type == EventType.DISCARD:
-                            p_from_t_u.tiles[-1].is_transparent = True
+                            p_from_t_u.tiles[-1].is_stolen = True
 
                             # 鳴き牌を追加する処理
                             p.tile_units.append(
@@ -493,6 +495,8 @@ class MahjongTable:
         )
 
         # Obsevationの場合,適切な数の裏向きの手牌を用意する
+        # Washizu: transparent tiles reported in visible_hands are shown face-up
+        visible_hands = proto_data.public_observation.visible_hands
         for i, p in enumerate(table.players):
             if p.player_idx != table.my_idx:
                 hands_num = 13
@@ -503,11 +507,19 @@ class MahjongTable:
                     ]:
                         hands_num -= 3
 
+                revealed = []
+                if p.player_idx < len(visible_hands):
+                    revealed = [
+                        Tile(t, is_open=True)
+                        for t in sorted(visible_hands[p.player_idx].closed_tiles)
+                    ][:hands_num]
+
                 p.tile_units.append(
                     TileUnit(
                         EventType.DRAW,
                         None,
-                        [Tile(i, is_open=False) for i in range(hands_num)],
+                        revealed
+                        + [Tile(i, is_open=False) for i in range(hands_num - len(revealed))],
                     )
                 )
             p.wind = (-table.round + 1 + i) % 4

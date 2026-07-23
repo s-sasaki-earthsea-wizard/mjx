@@ -34,6 +34,7 @@ class Tile {
   [[nodiscard]] bool Is(TileType tile_type) const noexcept;
   [[nodiscard]] bool Is(TileSetType tile_set_type) const noexcept;
   [[nodiscard]] bool IsRedFive() const;
+  [[nodiscard]] bool IsTransparent() const;
 
   bool operator==(const Tile &right) const noexcept;
   bool operator!=(const Tile &right) const noexcept;

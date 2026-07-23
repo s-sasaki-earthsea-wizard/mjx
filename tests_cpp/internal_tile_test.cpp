@@ -80,6 +80,21 @@ TEST(internal_tile, IsRedFive) {
   EXPECT_TRUE(s5.IsRedFive());
 }
 
+TEST(internal_tile, IsTransparent) {
+  // 3 of 4 copies of each tile type are transparent (offset 0, 1, 2)
+  for (const auto &t : Tile::CreateAll()) {
+    if (t.Offset() == 3) {
+      EXPECT_FALSE(t.IsTransparent());
+    } else {
+      EXPECT_TRUE(t.IsTransparent());
+    }
+  }
+  // Red fives (offset 0) are always transparent
+  EXPECT_TRUE(Tile(16).IsTransparent());
+  EXPECT_TRUE(Tile(52).IsTransparent());
+  EXPECT_TRUE(Tile(88).IsTransparent());
+}
+
 TEST(internal_tile, Num) {
   auto t = Tile("m1", 0);
   EXPECT_EQ(t.Num(), 1);

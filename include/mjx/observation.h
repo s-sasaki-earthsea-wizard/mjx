@@ -35,6 +35,9 @@ class Observation {
   int honba() const noexcept;
   std::vector<int> tens() const noexcept;
   int round() const noexcept;
+  // Washizu mahjong: transparent closed tile ids of every player, indexed by
+  // absolute seat (dealer order). Empty when the state has no visible hands.
+  std::vector<std::vector<int>> visible_hands() const noexcept;
 
  private:
   mjxproto::Observation proto_{};

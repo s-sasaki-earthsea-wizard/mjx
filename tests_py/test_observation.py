@@ -79,3 +79,20 @@ def test_mjx_large_v0():
         ]
     )
     assert obs.to_features("mjx-large-v0").shape == (rows, 34)
+
+
+def test_visible_hands():
+    # Regular mahjong observations have no visibleHands
+    obs = mjx.Observation(json_str)
+    assert obs.visible_hands() == []
+
+    # Washizu observations expose the transparent closed tiles by seat
+    proto = obs.to_proto()
+    visible = [[16, 17, 20], [52], [], [132, 133, 134]]
+    for tiles in visible:
+        proto.public_observation.visible_hands.add().closed_tiles.extend(tiles)
+    obs = mjx.Observation.from_proto(proto)
+    hands = obs.visible_hands()
+    assert len(hands) == 4
+    assert [[t.id() for t in hand] for hand in hands] == visible
+    assert all(t.is_transparent() for hand in hands for t in hand)

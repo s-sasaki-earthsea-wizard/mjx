@@ -1,11 +1,15 @@
+import functools
+import itertools
+import json
 import random
-from typing import Dict, List
+from typing import Dict, FrozenSet, List, Optional, Set
 
 import _mjx  # type: ignore
 
 from mjx.action import Action
-from mjx.const import ActionType
+from mjx.const import ActionType, EventType
 from mjx.env import MjxEnv
+from mjx.hand import Hand
 from mjx.observation import Observation
 from mjx.visualizer.selector import Selector
 
@@ -92,7 +96,7 @@ class ShantenAgent(Agent):
         steal_actions = [
             a
             for a in legal_actions
-            if a.type() in [ActionType.CHI, ActionType.PON, ActionType, ActionType.OPEN_KAN]
+            if a.type() in [ActionType.CHI, ActionType.PON, ActionType.OPEN_KAN]
         ]
         if len(steal_actions) >= 1:
             return random.choice(steal_actions)
@@ -117,6 +121,156 @@ class ShantenAgent(Agent):
 
         # if no effective tile exists, discard randomly
         return random.choice(legal_discards)
+
+
+class WashizuDefensiveAgent(ShantenAgent):
+    """A rule-based agent for Washizu mahjong that exploits transparent tiles.
+
+    Extends ShantenAgent with a defensive layer for discard decisions.
+    For each opponent it derives the set of tiles they could ron from
+    their transparent closed tiles, melds, and discards:
+
+    - If at most ``MAX_HIDDEN_TILES`` closed tiles are opaque, all
+      possible waits are enumerated exactly by treating the opaque tiles
+      as wildcards. Assignments whose waits hit the opponent's own
+      discards are dropped (furiten). An opponent proven to be noten is
+      ignored entirely.
+    - Otherwise the opponent is treated as dangerous only after riichi,
+      in which case every tile except their discards is avoided.
+
+    Discard preference: safe & effective > safe > least dangerous
+    (effective first when the own hand is close to tenpai).
+    """
+
+    MAX_HIDDEN_TILES = 2
+
+    def act(self, observation: Observation) -> Action:
+        legal_actions = observation.legal_actions()
+        if len(legal_actions) == 1:
+            return legal_actions[0]
+
+        # Delegate win/riichi/steal/kan decisions to ShantenAgent
+        discards = [
+            a for a in legal_actions if a.type() in [ActionType.DISCARD, ActionType.TSUMOGIRI]
+        ]
+        if len(discards) < len(legal_actions):
+            return super().act(observation)
+
+        danger_sets = self._danger_tile_types(observation)
+        if not danger_sets:
+            return super().act(observation)
+
+        def danger_count(action: Action) -> int:
+            tile_type = action.tile().type()
+            return sum(1 for danger in danger_sets if tile_type in danger)
+
+        effective_types = set(observation.curr_hand().effective_discard_types())
+        safe = [a for a in discards if danger_count(a) == 0]
+        safe_effective = [a for a in safe if a.tile().type() in effective_types]
+        if safe_effective:
+            return random.choice(safe_effective)
+        if safe:
+            return random.choice(safe)
+
+        # Every discard is dangerous; push with the least dangerous one,
+        # preferring effective tiles when the hand is close to tenpai.
+        candidates = discards
+        if observation.curr_hand().shanten_number() <= 1:
+            effective = [a for a in discards if a.tile().type() in effective_types]
+            if effective:
+                candidates = effective
+        min_danger = min(danger_count(a) for a in candidates)
+        return random.choice([a for a in candidates if danger_count(a) == min_danger])
+
+    def _danger_tile_types(self, observation: Observation) -> List[Set[int]]:
+        """Return, per threatening opponent, the set of tile types they could ron."""
+        visible_hands = observation.visible_hands()
+        if not visible_hands:
+            return []
+
+        who = observation.who()
+        discarded: List[Set[int]] = [set() for _ in range(4)]
+        num_melds = [0] * 4
+        riichi: Set[int] = set()
+        for e in observation.events():
+            event_type = e.type()
+            if event_type in [EventType.DISCARD, EventType.TSUMOGIRI]:
+                discarded[e.who()].add(int(e.tile().type()))
+            elif event_type in [
+                EventType.CHI,
+                EventType.PON,
+                EventType.OPEN_KAN,
+                EventType.CLOSED_KAN,
+            ]:
+                num_melds[e.who()] += 1
+            elif event_type == EventType.RIICHI:
+                riichi.add(e.who())
+
+        danger_sets = []
+        for seat in range(4):
+            if seat == who or seat >= len(visible_hands):
+                continue
+            visible_types = [int(t.type()) for t in visible_hands[seat]]
+            num_hidden = 13 - 3 * num_melds[seat] - len(visible_types)
+            waits = None
+            if 0 <= num_hidden <= self.MAX_HIDDEN_TILES:
+                waits = self._possible_waits(
+                    visible_types, num_melds[seat], num_hidden, discarded[seat]
+                )
+            if waits is None:
+                # Hand not reconstructible; assume the worst only after riichi
+                if seat in riichi:
+                    danger_sets.append(set(range(34)) - discarded[seat])
+            elif waits:
+                danger_sets.append(waits)
+        return danger_sets
+
+    def _possible_waits(
+        self,
+        visible_types: List[int],
+        num_melds: int,
+        num_hidden: int,
+        own_discards: Set[int],
+    ) -> Optional[Set[int]]:
+        """Enumerate every tile type the opponent could ron.
+
+        The opaque (hidden) tiles are treated as wildcards. Assignments
+        whose waits intersect the opponent's own discards cannot ron any
+        tile (furiten) and are skipped. Returns None if the visible hand
+        is inconsistent with the expected hand size.
+        """
+        base_counts = [0] * 34
+        for tile_type in visible_types:
+            base_counts[tile_type] += 1
+        if any(c > 4 for c in base_counts):
+            return None
+
+        waits: Set[int] = set()
+        for extra in itertools.combinations_with_replacement(range(34), num_hidden):
+            counts = base_counts.copy()
+            for tile_type in extra:
+                counts[tile_type] += 1
+            if any(c > 4 for c in counts):
+                continue
+            hand_waits = self._tenpai_waits(tuple(counts), num_melds)
+            if hand_waits is None:
+                continue
+            if hand_waits & own_discards:
+                continue  # furiten
+            waits |= hand_waits
+        return waits
+
+    @staticmethod
+    @functools.lru_cache(maxsize=1 << 16)
+    def _tenpai_waits(counts: tuple, num_melds: int) -> Optional[FrozenSet[int]]:
+        """Return the waits of the hand, or None if it is not tenpai."""
+        # Only the number of opens matters for shanten computation, so
+        # dummy open codes are used here.
+        closed_tiles = [4 * t + i for t in range(34) for i in range(counts[t])]
+        hand = Hand(json.dumps({"closedTiles": closed_tiles, "opens": [0] * num_melds}))
+        if hand.shanten_number() > 0:
+            return None
+        return frozenset(int(t) for t in hand.effective_draw_types())
 
 
 class RandomDebugAgent(Agent):

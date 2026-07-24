@@ -37,3 +37,12 @@ def test_is_red():
     assert not tile.is_red()
     tile = mjx.Tile(135)
     assert not tile.is_red()
+
+
+def test_is_transparent():
+    # Washizu mahjong: offsets 0-2 are transparent, offset 3 is opaque.
+    for base in [0, 16, 52, 88, 132]:
+        assert mjx.Tile(base).is_transparent()
+        assert mjx.Tile(base + 1).is_transparent()
+        assert mjx.Tile(base + 2).is_transparent()
+        assert not mjx.Tile(base + 3).is_transparent()

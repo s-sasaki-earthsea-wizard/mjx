@@ -74,6 +74,7 @@ PYBIND11_MODULE(_mjx, m) {
       .def("honba", &mjx::Observation::honba)
       .def("tens", &mjx::Observation::tens)
       .def("round", &mjx::Observation::round)
+      .def("visible_hands", &mjx::Observation::visible_hands)
       .def("curr_hand", &mjx::Observation::curr_hand)
       .def_static("add_legal_actions", &mjx::Observation::AddLegalActions);
 

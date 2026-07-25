@@ -66,6 +66,14 @@ docker-py-build: docker-py-image
 docker-py-test: docker-py-build
 	$(DOCKER_PY_RUN) bash -c "$(DOCKER_PY_PATH) python -m pytest tests_py --import-mode=importlib"
 
+# Render a saved round record as step-by-step SVG frames + index.html flipbook.
+# Usage: make docker-py-replay RECORD=washizu_logs/game017_round01.json
+docker-py-replay: docker-py-build
+ifndef RECORD
+	$(error RECORD is not set. Usage: make docker-py-replay RECORD=washizu_logs/gameXXX_roundYY.json)
+endif
+	$(DOCKER_PY_RUN) bash -c "$(DOCKER_PY_PATH) python examples/washizu_replay.py $(RECORD)"
+
 cpp-fmt:
 	clang-format -i include/mjx/*.h include/mjx/*.cpp
 	clang-format -i include/mjx/internal/*.h include/mjx/internal/*.cpp
@@ -93,4 +101,4 @@ py-check:
 	flake8 --config pyproject.toml --ignore E203,E501,W503 mjx # tests_py examples scripts
 	# mypy --config pyproject.toml mjx
 
-.PHONY: clean cpp-build cpp-test cpp-fmt docker-cpp-image docker-cpp-build docker-cpp-test py-fmt py-check py-test
+.PHONY: clean cpp-build cpp-test cpp-fmt docker-cpp-image docker-cpp-build docker-cpp-test docker-py-replay py-fmt py-check py-test

@@ -21,6 +21,7 @@ def dwg_add(
     is_red: bool = False,
     stolen: bool = False,
     highliting: bool = False,
+    transparent: bool = False,
 ):
     opacity = 1.0
     if stolen:
@@ -30,17 +31,33 @@ def dwg_add(
     highlight_opacity = 1.0
     highlight_stroke_width = 2.0
 
+    if transparent:
+        # Washizu: tint see-through tiles (visible to everyone).
+        # Rect matches the glyph bbox of GL-MahjongTile at font-size 50
+        # (units/em 1000, x: 30-610, y: -35-795).
+        tint = dwg_p.rect(
+            insert=(1.5, -39.75) if rotate else (pos[0] + 1.5, pos[1] - 39.75),
+            size=(29.0, 41.5),
+            fill="rgb(170,215,255)",
+            opacity=opacity,
+            rx=3,
+        )
+        if rotate:
+            tint.rotate(90, (0, 0))
+            tint.translate(pos)
+        dwg_g.add(tint)
+
     if rotate:
         if is_red:
             horizontal_tiles = [
                 dwg_p.text(txt[0], insert=(0, 0), fill="red", opacity=opacity),
                 dwg_p.text(
-                    "\U0001F006",
+                    "\U0001f006",
                     insert=(0, 0),
                     stroke=svgwrite.rgb(255, 255, 255, "%"),
                     fill="white",
                 ),
-                dwg_p.text("\U0001F006", insert=(0, 0), fill="black", opacity=opacity),
+                dwg_p.text("\U0001f006", insert=(0, 0), fill="black", opacity=opacity),
             ]
 
             for horizontal_tile in horizontal_tiles:
@@ -56,7 +73,7 @@ def dwg_add(
 
         if highliting:
             highlighted_tile = dwg_p.text(
-                "\U0001F006",
+                "\U0001f006",
                 insert=(0, 0),
                 stroke=svgwrite.rgb(0, 0, 0, "%"),
                 stroke_width=highlight_stroke_width,
@@ -72,21 +89,21 @@ def dwg_add(
             dwg_g.add(dwg_p.text(txt[0], pos, fill="red", opacity=opacity))
             dwg_g.add(
                 dwg_p.text(
-                    "\U0001F006",
+                    "\U0001f006",
                     pos,
                     stroke=svgwrite.rgb(255, 255, 255, "%"),
                     fill="white",
                     opacity=opacity,
                 )
             )
-            dwg_g.add(dwg_p.text("\U0001F006", pos, fill="black", opacity=opacity))
+            dwg_g.add(dwg_p.text("\U0001f006", pos, fill="black", opacity=opacity))
         else:
             dwg_g.add(dwg_p.text(txt[0], pos, opacity=opacity))
 
         if highliting:
             dwg_g.add(
                 dwg_p.text(
-                    "\U0001F006",
+                    "\U0001f006",
                     pos,
                     stroke=svgwrite.rgb(0, 0, 0, "%"),  # 255,140,0
                     stroke_width=highlight_stroke_width,
@@ -169,7 +186,7 @@ def _make_svg(
                 for tile in t_u.tiles:
                     hands[i].append(
                         (
-                            "\U0001F02B" if not tile.is_open else get_tile_char(tile.id(), True),
+                            "\U0001f02b" if not tile.is_open else get_tile_char(tile.id(), True),
                             tile.id in red_hai,
                             tile,
                         )
@@ -222,7 +239,20 @@ def _make_svg(
     # dora
     doras = [get_tile_char(tile, True) for tile in sample_data.doras]
     while len(doras) < 5:
-        doras.append("\U0001F02B")
+        doras.append("\U0001f02b")
+    for i, dora in enumerate(sample_data.doras):
+        if dora % 4 != 3:
+            # Washizu: tint see-through dora indicators.
+            # Rect matches the glyph bbox of GL-MahjongTile at font-size 40
+            # (0.8x of the size-50 rect used in dwg_add).
+            dwg.add(
+                dwg.rect(
+                    insert=(337 + i * 25.6 + 1.2, 400 - 31.8),
+                    size=(23.2, 33.2),
+                    fill="rgb(170,215,255)",
+                    rx=2.4,
+                )
+            )
     dwg.add(
         dwg.text("".join(doras), (337, 400), style="font-size:40px;font-family:GL-MahjongTile;")
     )
@@ -230,7 +260,7 @@ def _make_svg(
         if dora == sample_data.new_dora and highlight_last_event:
             dwg.add(
                 dwg.text(
-                    "\U0001F006",
+                    "\U0001f006",
                     (337 + i * 25.6, 400),
                     style="font-size:40px;font-family:GL-MahjongTile;",
                     stroke=svgwrite.rgb(0, 0, 0, "%"),
@@ -269,7 +299,7 @@ def _make_svg(
     wall_num = sample_data.wall_num
     dwg.add(
         dwg.text(
-            "\U0001F02B",
+            "\U0001f02b",
             (370, 465),
             style="font-size:30px;font-family:GL-MahjongTile;",
         )
@@ -320,24 +350,13 @@ def _make_svg(
         # hand
         for j, hand in enumerate(hands[i]):
             hand_txt = hand[0]
-            if hand[2].is_open and hand[2].is_transparent:
-                # Washizu: tint see-through tiles (visible to everyone).
-                # Rect matches the glyph bbox of GL-MahjongTile at font-size 50
-                # (units/em 1000, x: 30-610, y: -35-795).
-                pai[i].add(
-                    dwg.rect(
-                        insert=(left_margin + j * char_width + 1.5, 770 - 39.75),
-                        size=(29.0, 41.5),
-                        fill="rgb(170,215,255)",
-                        rx=3,
-                    )
-                )
             dwg_add(
                 dwg,
                 pai[i],
                 (left_margin + j * char_width, 770),
                 hand_txt,
                 highliting=hand[2].is_highlighting and highlight_last_event,
+                transparent=hand[2].is_open and hand[2].is_transparent,
             )
 
         # discard
@@ -355,6 +374,7 @@ def _make_svg(
                     is_red=discard[1],
                     stolen=discard[2].is_stolen,  # 鳴かれた
                     highliting=discard[2].is_highlighting and highlight_last_event,
+                    transparent=discard[2].is_transparent,
                 )
 
                 if discard[2].is_tsumogiri:
@@ -362,7 +382,7 @@ def _make_svg(
                         dwg,
                         pai[i],
                         (535 + (j // 6) * char_height, -307 - (j % 6) * char_width),
-                        "\U0001F02B",
+                        "\U0001f02b",
                         rotate=True,
                         stolen=discard[2].is_stolen,
                         highliting=discard[2].is_highlighting and highlight_last_event,
@@ -380,6 +400,7 @@ def _make_svg(
                     is_red=discard[1],
                     stolen=discard[2].is_stolen,
                     highliting=discard[2].is_highlighting and highlight_last_event,
+                    transparent=discard[2].is_transparent,
                 )
 
                 if discard[2].is_tsumogiri:
@@ -390,7 +411,7 @@ def _make_svg(
                             304 + char_height - char_width + (j % 6) * char_width,
                             570 + (j // 6) * char_height,
                         ),
-                        "\U0001F02B",
+                        "\U0001f02b",
                         stolen=discard[2].is_stolen,
                         highliting=discard[2].is_highlighting and highlight_last_event,
                     )
@@ -403,6 +424,7 @@ def _make_svg(
                     is_red=discard[1],
                     stolen=discard[2].is_stolen,
                     highliting=discard[2].is_highlighting and highlight_last_event,
+                    transparent=discard[2].is_transparent,
                 )
 
                 if discard[2].is_tsumogiri:
@@ -410,7 +432,7 @@ def _make_svg(
                         dwg,
                         pai[i],
                         (304 + (j % 6) * char_width, 570 + (j // 6) * char_height),
-                        "\U0001F02B",
+                        "\U0001f02b",
                         stolen=discard[2].is_stolen,
                         highliting=discard[2].is_highlighting and highlight_last_event,
                     )
@@ -435,6 +457,7 @@ def _make_svg(
                     rotate=True,
                     is_red=chi[0][1],
                     highliting=chi[0][2].is_highlighting and highlight_last_event,
+                    transparent=chi[0][2].is_transparent,
                 )
                 dwg_add(
                     dwg,
@@ -446,6 +469,7 @@ def _make_svg(
                     chi[1][0],
                     is_red=chi[1][1],
                     highliting=chi[0][2].is_highlighting and highlight_last_event,
+                    transparent=chi[1][2].is_transparent,
                 )
                 dwg_add(
                     dwg,
@@ -461,6 +485,7 @@ def _make_svg(
                     chi[2][0],
                     is_red=chi[2][1],
                     highliting=chi[0][2].is_highlighting and highlight_last_event,
+                    transparent=chi[2][2].is_transparent,
                 )
 
                 left_x += char_width * 2 + char_height
@@ -482,6 +507,7 @@ def _make_svg(
                         rotate=True,
                         is_red=pon[0][1],
                         highliting=pon[0][2].is_highlighting and highlight_last_event,
+                        transparent=pon[0][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -493,6 +519,7 @@ def _make_svg(
                         pon[1][0],
                         is_red=pon[1][1],
                         highliting=pon[0][2].is_highlighting and highlight_last_event,
+                        transparent=pon[1][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -508,6 +535,7 @@ def _make_svg(
                         pon[2][0],
                         is_red=pon[2][1],
                         highliting=pon[0][2].is_highlighting and highlight_last_event,
+                        transparent=pon[2][2].is_transparent,
                     )
 
                 elif open_tile[1] == RelativePlayerIdx.CENTER:
@@ -526,6 +554,7 @@ def _make_svg(
                         rotate=True,
                         is_red=pon[0][1],
                         highliting=pon[0][2].is_highlighting and highlight_last_event,
+                        transparent=pon[0][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -537,6 +566,7 @@ def _make_svg(
                         pon[1][0],
                         is_red=pon[1][1],
                         highliting=pon[0][2].is_highlighting and highlight_last_event,
+                        transparent=pon[1][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -552,6 +582,7 @@ def _make_svg(
                         pon[2][0],
                         is_red=pon[2][1],
                         highliting=pon[0][2].is_highlighting and highlight_last_event,
+                        transparent=pon[2][2].is_transparent,
                     )
 
                 elif open_tile[1] == RelativePlayerIdx.RIGHT:
@@ -571,6 +602,7 @@ def _make_svg(
                         rotate=True,
                         is_red=pon[0][1],
                         highliting=pon[0][2].is_highlighting and highlight_last_event,
+                        transparent=pon[0][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -582,6 +614,7 @@ def _make_svg(
                         pon[1][0],
                         is_red=pon[1][1],
                         highliting=pon[0][2].is_highlighting and highlight_last_event,
+                        transparent=pon[1][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -593,6 +626,7 @@ def _make_svg(
                         pon[2][0],
                         is_red=pon[2][1],
                         highliting=pon[0][2].is_highlighting and highlight_last_event,
+                        transparent=pon[2][2].is_transparent,
                     )
                 left_x += char_width * 2 + char_height
 
@@ -605,7 +639,7 @@ def _make_svg(
                         left_margin + (len(hands[i]) + 1) * char_width + left_x,
                         770,
                     ),
-                    "\U0001F02B",
+                    "\U0001f02b",
                     highliting=closed_kan[0][2].is_highlighting and highlight_last_event,
                 )
                 dwg_add(
@@ -618,6 +652,7 @@ def _make_svg(
                     closed_kan[1][0],
                     is_red=closed_kan[1][1],
                     highliting=closed_kan[0][2].is_highlighting and highlight_last_event,
+                    transparent=closed_kan[1][2].is_transparent,
                 )
                 dwg_add(
                     dwg,
@@ -629,6 +664,7 @@ def _make_svg(
                     closed_kan[2][0],
                     is_red=closed_kan[2][1],
                     highliting=closed_kan[0][2].is_highlighting and highlight_last_event,
+                    transparent=closed_kan[2][2].is_transparent,
                 )
                 dwg_add(
                     dwg,
@@ -637,7 +673,7 @@ def _make_svg(
                         left_margin + (len(hands[i]) + 1) * char_width + left_x + char_width * 3,
                         770,
                     ),
-                    "\U0001F02B",
+                    "\U0001f02b",
                     highliting=closed_kan[0][2].is_highlighting and highlight_last_event,
                 )
                 left_x += char_width * 4
@@ -659,6 +695,7 @@ def _make_svg(
                         rotate=True,
                         is_red=open_tile_kan[0][1],
                         highliting=open_tile_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=open_tile_kan[0][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -670,6 +707,7 @@ def _make_svg(
                         open_tile_kan[1][0],
                         is_red=open_tile_kan[1][1],
                         highliting=open_tile_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=open_tile_kan[1][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -685,6 +723,7 @@ def _make_svg(
                         open_tile_kan[2][0],
                         is_red=open_tile_kan[2][1],
                         highliting=open_tile_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=open_tile_kan[2][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -700,6 +739,7 @@ def _make_svg(
                         open_tile_kan[3][0],
                         is_red=open_tile_kan[3][1],
                         highliting=open_tile_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=open_tile_kan[3][2].is_transparent,
                     )
 
                 elif open_tile[1] == RelativePlayerIdx.CENTER:
@@ -718,6 +758,7 @@ def _make_svg(
                         rotate=True,
                         is_red=open_tile_kan[0][1],
                         highliting=open_tile_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=open_tile_kan[0][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -729,6 +770,7 @@ def _make_svg(
                         open_tile_kan[1][0],
                         is_red=open_tile_kan[1][1],
                         highliting=open_tile_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=open_tile_kan[1][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -744,6 +786,7 @@ def _make_svg(
                         open_tile_kan[2][0],
                         is_red=open_tile_kan[2][1],
                         highliting=open_tile_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=open_tile_kan[2][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -759,6 +802,7 @@ def _make_svg(
                         open_tile_kan[3][0],
                         is_red=open_tile_kan[3][1],
                         highliting=open_tile_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=open_tile_kan[3][2].is_transparent,
                     )
 
                 elif open_tile[1] == RelativePlayerIdx.RIGHT:
@@ -777,6 +821,7 @@ def _make_svg(
                         rotate=True,
                         is_red=open_tile_kan[0][1],
                         highliting=open_tile_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=open_tile_kan[0][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -788,6 +833,7 @@ def _make_svg(
                         open_tile_kan[1][0],
                         is_red=open_tile_kan[1][1],
                         highliting=open_tile_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=open_tile_kan[1][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -799,6 +845,7 @@ def _make_svg(
                         open_tile_kan[2][0],
                         is_red=open_tile_kan[2][1],
                         highliting=open_tile_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=open_tile_kan[2][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -813,6 +860,7 @@ def _make_svg(
                         open_tile_kan[3][0],
                         is_red=open_tile_kan[3][1],
                         highliting=open_tile_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=open_tile_kan[3][2].is_transparent,
                     )
                 left_x += char_width * 3 + char_height
 
@@ -833,6 +881,7 @@ def _make_svg(
                         rotate=True,
                         is_red=added_kan[0][1],
                         highliting=added_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=added_kan[0][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -848,6 +897,7 @@ def _make_svg(
                         rotate=True,
                         is_red=added_kan[1][1],
                         highliting=added_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=added_kan[1][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -859,6 +909,7 @@ def _make_svg(
                         added_kan[2][0],
                         is_red=added_kan[2][1],
                         highliting=added_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=added_kan[2][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -874,6 +925,7 @@ def _make_svg(
                         added_kan[3][0],
                         is_red=added_kan[3][1],
                         highliting=added_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=added_kan[3][2].is_transparent,
                     )
 
                 elif open_tile[1] == RelativePlayerIdx.CENTER:
@@ -892,6 +944,7 @@ def _make_svg(
                         rotate=True,
                         is_red=added_kan[1][1],
                         highliting=added_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=added_kan[1][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -908,6 +961,7 @@ def _make_svg(
                         rotate=True,
                         is_red=added_kan[2][1],
                         highliting=added_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=added_kan[2][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -919,6 +973,7 @@ def _make_svg(
                         added_kan[0][0],
                         is_red=added_kan[0][1],
                         highliting=added_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=added_kan[0][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -934,6 +989,7 @@ def _make_svg(
                         added_kan[3][0],
                         is_red=added_kan[3][1],
                         highliting=added_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=added_kan[3][2].is_transparent,
                     )
 
                 elif open_tile[1] == RelativePlayerIdx.RIGHT:
@@ -952,6 +1008,7 @@ def _make_svg(
                         rotate=True,
                         is_red=added_kan[2][1],
                         highliting=added_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=added_kan[2][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -968,6 +1025,7 @@ def _make_svg(
                         rotate=True,
                         is_red=added_kan[3][1],
                         highliting=added_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=added_kan[3][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -979,6 +1037,7 @@ def _make_svg(
                         added_kan[0][0],
                         is_red=added_kan[0][1],
                         highliting=added_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=added_kan[0][2].is_transparent,
                     )
                     dwg_add(
                         dwg,
@@ -990,6 +1049,7 @@ def _make_svg(
                         added_kan[1][0],
                         is_red=added_kan[1][1],
                         highliting=added_kan[0][2].is_highlighting and highlight_last_event,
+                        transparent=added_kan[1][2].is_transparent,
                     )
                 left_x += char_width * 2 + char_height
 

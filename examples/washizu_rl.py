@@ -5,8 +5,11 @@ plain REINFORCE (one gradient update per game, no batching). The update uses
 the advantage (return - moving-average baseline) so that games ending in the
 usual rank produce small updates while relative successes are reinforced
 strongly; disable with --no-baseline to recover raw-return REINFORCE.
-Writes one JSONL metrics line per game and periodic model checkpoints
-under --out-dir.
+--entropy-beta adds an entropy bonus to the loss (beta * sum of step
+entropies) against premature determinism; for the first --grad-norm-games
+games the policy/entropy gradient norms are logged separately so the
+bonus scale can be sanity-checked. Writes one JSONL metrics line per
+game and periodic model checkpoints under --out-dir.
 
 Besides the return and final rank, Washizu-specific defensive metrics are
 tracked per round terminal: deal-ins by the learner and, among them, deal-ins
@@ -162,12 +165,19 @@ class TrainEnv:
 
 
 class REINFORCEAgent:
-    """Plain REINFORCE: one update per game from the terminal return."""
+    """Plain REINFORCE: one update per game from the terminal return.
 
-    def __init__(self, model: nn.Module, opt: optim.Optimizer) -> None:
+    With entropy_beta > 0 the loss gains an entropy bonus
+    -beta * sum(H) over the game's steps, discouraging premature
+    determinism of the policy.
+    """
+
+    def __init__(self, model: nn.Module, opt: optim.Optimizer, entropy_beta: float = 0.0) -> None:
         self.model = model
         self.opt = opt
+        self.entropy_beta = entropy_beta
         self.log_probs: List[torch.Tensor] = []
+        self.entropy_tensors: List[torch.Tensor] = []
         self.entropies: List[float] = []
         self.norm_entropies: List[float] = []
 
@@ -179,7 +189,9 @@ class REINFORCEAgent:
         dist = Categorical(logits=logits)
         action = dist.sample()
         self.log_probs.append(dist.log_prob(action))
-        entropy = float(dist.entropy().item())
+        entropy_t = dist.entropy()
+        self.entropy_tensors.append(entropy_t)
+        entropy = float(entropy_t.item())
         self.entropies.append(entropy)
         # Entropy normalized by its maximum log(#legal actions), so values are
         # comparable across steps with different legal action counts. Steps
@@ -190,18 +202,45 @@ class REINFORCEAgent:
         assert action_mask[action.item()] == 1
         return int(action.item())
 
-    def update(self, advantage: float) -> Tuple[float, float, float]:
-        """Run one gradient step; returns (loss, mean entropy, mean normalized entropy)."""
+    def update(self, advantage: float, log_grad_norms: bool = False) -> Dict[str, float]:
+        """Run one gradient step; returns per-game loss/entropy metrics.
+
+        With log_grad_norms (and entropy_beta > 0) the gradient norms of the
+        policy and entropy terms are computed separately so that the relative
+        scale of the entropy bonus can be verified against the ~1-2% rule.
+        """
+        policy_loss = -advantage * torch.stack(self.log_probs).sum()
+        loss = policy_loss
+        entropy_loss = None
+        if self.entropy_beta > 0.0:
+            entropy_loss = -self.entropy_beta * torch.stack(self.entropy_tensors).sum()
+            loss = policy_loss + entropy_loss
+
+        result: Dict[str, float] = {}
+        if log_grad_norms and entropy_loss is not None:
+            params = [p for p in self.model.parameters() if p.requires_grad]
+            g_policy = torch.autograd.grad(policy_loss, params, retain_graph=True)
+            g_entropy = torch.autograd.grad(entropy_loss, params, retain_graph=True)
+            result["grad_norm_policy"] = float(
+                torch.linalg.vector_norm(torch.cat([g.flatten() for g in g_policy])).item()
+            )
+            result["grad_norm_entropy"] = float(
+                torch.linalg.vector_norm(torch.cat([g.flatten() for g in g_entropy])).item()
+            )
+
         self.opt.zero_grad()
-        loss = -advantage * torch.stack(self.log_probs).sum()
         loss.backward()
         self.opt.step()
-        mean_entropy = float(np.mean(self.entropies)) if self.entropies else 0.0
-        mean_norm = float(np.mean(self.norm_entropies)) if self.norm_entropies else 0.0
+        result["loss"] = float(loss.item())
+        result["entropy"] = float(np.mean(self.entropies)) if self.entropies else 0.0
+        result["entropy_norm"] = (
+            float(np.mean(self.norm_entropies)) if self.norm_entropies else 0.0
+        )
         self.log_probs = []
+        self.entropy_tensors = []
         self.entropies = []
         self.norm_entropies = []
-        return float(loss.item()), mean_entropy, mean_norm
+        return result
 
 
 def build_model(input_dim: int, hidden_dim: int, num_actions: int) -> nn.Module:
@@ -254,6 +293,21 @@ def main() -> None:
         action="store_true",
         help="update with the raw return instead of the advantage",
     )
+    parser.add_argument(
+        "--entropy-beta",
+        type=float,
+        default=0.0,
+        help="entropy bonus coefficient (loss -= beta * sum of step entropies)",
+    )
+    parser.add_argument(
+        "--grad-norm-games",
+        type=int,
+        default=100,
+        help=(
+            "log separate policy/entropy gradient norms for the first N games"
+            " (only when --entropy-beta > 0)"
+        ),
+    )
     parser.add_argument("--out-dir", default=None, help="default: rl_runs/<auto>")
     parser.add_argument("--checkpoint-every", type=int, default=200)
     parser.add_argument("--log-every", type=int, default=20)
@@ -295,7 +349,7 @@ def main() -> None:
     if args.init_from:
         model.load_state_dict(torch.load(args.init_from, map_location="cpu"))
     opt = optim.Adam(model.parameters(), lr=args.lr)
-    agent = REINFORCEAgent(model, opt)
+    agent = REINFORCEAgent(model, opt, entropy_beta=args.entropy_beta)
     print(
         f"model: {feature.size} -> {args.hidden_dim} -> {len(mask)}"
         f" | opponents: {','.join(opponent_names)}"
@@ -330,7 +384,10 @@ def main() -> None:
                 advantage = game_return
             else:
                 advantage = game_return - (baseline if baseline is not None else game_return)
-            loss, entropy, entropy_norm = agent.update(advantage)
+            update_info = agent.update(advantage, log_grad_norms=game < args.grad_norm_games)
+            loss = update_info["loss"]
+            entropy = update_info["entropy"]
+            entropy_norm = update_info["entropy_norm"]
             baseline = (
                 game_return
                 if baseline is None
@@ -351,6 +408,11 @@ def main() -> None:
                 "loss": round(loss, 3),
                 "entropy": round(entropy, 4),
                 "entropy_norm": round(entropy_norm, 4),
+                **{
+                    k: round(update_info[k], 4)
+                    for k in ("grad_norm_policy", "grad_norm_entropy")
+                    if k in update_info
+                },
                 "seats": [name for name, _ in game_opponents],
                 "elapsed_sec": round(time.time() - start, 1),
                 **env.round_stats,

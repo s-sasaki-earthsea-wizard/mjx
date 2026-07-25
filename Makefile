@@ -74,6 +74,26 @@ ifndef RECORD
 endif
 	$(DOCKER_PY_RUN) bash -c "$(DOCKER_PY_PATH) python examples/washizu_replay.py $(RECORD)"
 
+DOCKER_RL_IMAGE = mjx-rl
+DOCKER_RL_RUN = docker run --rm -v $(CURDIR):/work -e HOME=/tmp --user $(shell id -u):$(shell id -g) $(DOCKER_RL_IMAGE)
+
+# Build the RL training image (mjx-py + PyTorch CPU)
+docker-rl-image: docker-py-image
+	docker build -t $(DOCKER_RL_IMAGE) -f docker/Dockerfile.rl .
+
+# Train the Washizu REINFORCE agent.
+# Usage: make docker-rl-train ARGS="--games 1000 --seed 42"
+docker-rl-train: docker-rl-image docker-py-build
+	$(DOCKER_RL_RUN) bash -c "$(DOCKER_PY_PATH) python examples/washizu_rl.py $(ARGS)"
+
+# Plot learning curves from a training run's metrics.jsonl.
+# Usage: make docker-rl-plot RUN=rl_runs/<run-name>
+docker-rl-plot: docker-rl-image
+ifndef RUN
+	$(error RUN is not set. Usage: make docker-rl-plot RUN=rl_runs/<run-name>)
+endif
+	$(DOCKER_RL_RUN) bash -c "$(DOCKER_PY_PATH) python examples/washizu_rl_plot.py $(RUN)"
+
 cpp-fmt:
 	clang-format -i include/mjx/*.h include/mjx/*.cpp
 	clang-format -i include/mjx/internal/*.h include/mjx/internal/*.cpp
@@ -101,4 +121,4 @@ py-check:
 	flake8 --config pyproject.toml --ignore E203,E501,W503 mjx # tests_py examples scripts
 	# mypy --config pyproject.toml mjx
 
-.PHONY: clean cpp-build cpp-test cpp-fmt docker-cpp-image docker-cpp-build docker-cpp-test docker-py-replay py-fmt py-check py-test
+.PHONY: clean cpp-build cpp-test cpp-fmt docker-cpp-image docker-cpp-build docker-cpp-test docker-py-replay docker-rl-image docker-rl-train docker-rl-plot py-fmt py-check py-test

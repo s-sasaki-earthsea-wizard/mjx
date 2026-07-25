@@ -21,6 +21,8 @@ dist
 .pytest_cache
 .cache
 
+rl_runs/
+
 .ipynb_checkpoints
 workspace/suphx-reward-shaping/resources/*
 workspace/suphx-reward-shaping/trained_model/*

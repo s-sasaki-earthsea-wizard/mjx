@@ -88,3 +88,33 @@ def test_washizu_svg_tint():
 
     svg_str = to_svg(proto_data)
     assert "rgb(170,215,255)" in svg_str
+
+
+def test_washizu_svg_tint_public_tiles():
+    """Discards, melds, and dora indicators tint every see-through tile,
+    even without visible_hands (their ids are public information)."""
+    from mjx.visualizer.svg import to_svg
+
+    obs_files = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "resources/observation/*.json"
+    )
+    for file in glob.glob(obs_files):
+        for proto_data in MahjongTable.load_proto_data(file):
+            table = MahjongTable.decode_observation(proto_data)
+
+            expected = sum(1 for d in proto_data.public_observation.dora_indicators if d % 4 != 3)
+            for p in table.players:
+                for t_u in p.tile_units:
+                    if t_u.tile_unit_type == EventType.DRAW:
+                        expected += sum(1 for t in t_u.tiles if t.is_open and t.is_transparent)
+                    elif t_u.tile_unit_type == EventType.DISCARD:
+                        expected += sum(1 for t in t_u.tiles if t.is_transparent)
+                    elif t_u.tile_unit_type == EventType.CLOSED_KAN:
+                        # Tiles 0 and 3 are drawn face-down without tint
+                        expected += sum(1 for t in t_u.tiles[1:3] if t.is_transparent)
+                    else:  # CHI, PON, OPEN_KAN, ADDED_KAN
+                        expected += sum(1 for t in t_u.tiles if t.is_transparent)
+
+            svg_str = to_svg(proto_data)
+            assert svg_str.count("rgb(170,215,255)") == expected
+            assert expected > 0  # 3/4 of all tiles are transparent; discards must hit some

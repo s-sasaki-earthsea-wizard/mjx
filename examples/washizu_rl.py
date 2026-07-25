@@ -1,8 +1,12 @@
 """Train a REINFORCE agent on Washizu mahjong with washizu-v0 features.
 
 Trains player_0 against three fixed opponents (rule-based by default) using
-plain REINFORCE (one gradient update per game, no batching). Writes one JSONL
-metrics line per game and periodic model checkpoints under --out-dir.
+plain REINFORCE (one gradient update per game, no batching). The update uses
+the advantage (return - moving-average baseline) so that games ending in the
+usual rank produce small updates while relative successes are reinforced
+strongly; disable with --no-baseline to recover raw-return REINFORCE.
+Writes one JSONL metrics line per game and periodic model checkpoints
+under --out-dir.
 
 Besides the return and final rank, Washizu-specific defensive metrics are
 tracked per round terminal: deal-ins by the learner and, among them, deal-ins
@@ -158,10 +162,10 @@ class REINFORCEAgent:
         assert action_mask[action.item()] == 1
         return int(action.item())
 
-    def update(self, game_return: float) -> Tuple[float, float]:
+    def update(self, advantage: float) -> Tuple[float, float]:
         """Run one gradient step; returns (loss, mean entropy) of the game."""
         self.opt.zero_grad()
-        loss = -game_return * torch.stack(self.log_probs).sum()
+        loss = -advantage * torch.stack(self.log_probs).sum()
         loss.backward()
         self.opt.step()
         mean_entropy = float(np.mean(self.entropies)) if self.entropies else 0.0
@@ -189,6 +193,17 @@ def main() -> None:
     parser.add_argument("--opponent", choices=sorted(OPPONENTS), default="rule-based")
     parser.add_argument("--feature-type", default="washizu-v0")
     parser.add_argument("--reward-type", default="game_tenhou_7dan")
+    parser.add_argument(
+        "--baseline-decay",
+        type=float,
+        default=0.99,
+        help="EMA decay of the return baseline (advantage = return - baseline)",
+    )
+    parser.add_argument(
+        "--no-baseline",
+        action="store_true",
+        help="update with the raw return instead of the advantage",
+    )
     parser.add_argument("--out-dir", default=None, help="default: rl_runs/<auto>")
     parser.add_argument("--checkpoint-every", type=int, default=200)
     parser.add_argument("--log-every", type=int, default=20)
@@ -223,6 +238,7 @@ def main() -> None:
 
     metrics_path = os.path.join(out_dir, "metrics.jsonl")
     avg_return: Optional[float] = None
+    baseline: Optional[float] = None
     start = time.time()
     with open(metrics_path, "a") as metrics_f:
         for game in range(args.games):
@@ -234,7 +250,19 @@ def main() -> None:
                 action = agent.act(feature, mask)
                 feature, mask, reward, done = env.step(action)
                 game_return += reward
-            loss, entropy = agent.update(game_return)
+
+            # The baseline lags one game so the current return never
+            # cancels itself out of its own advantage
+            if args.no_baseline:
+                advantage = game_return
+            else:
+                advantage = game_return - (baseline if baseline is not None else game_return)
+            loss, entropy = agent.update(advantage)
+            baseline = (
+                game_return
+                if baseline is None
+                else baseline * args.baseline_decay + game_return * (1 - args.baseline_decay)
+            )
 
             avg_return = (
                 game_return if avg_return is None else avg_return * 0.99 + game_return * 0.01
@@ -245,6 +273,8 @@ def main() -> None:
                 "return": game_return,
                 "rank": REWARD_TO_RANK.get(int(game_return)),
                 "avg_return": round(avg_return, 3),
+                "baseline": round(baseline, 3),
+                "advantage": round(advantage, 3),
                 "loss": round(loss, 3),
                 "entropy": round(entropy, 4),
                 "elapsed_sec": round(time.time() - start, 1),

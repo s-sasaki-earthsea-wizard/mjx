@@ -111,6 +111,16 @@ docker-rl-bc-data: docker-rl-image docker-py-build
 docker-rl-bc-train: docker-rl-image
 	$(DOCKER_RL_BC_RUN) bash -c "$(DOCKER_PY_PATH) python examples/washizu_bc.py $(ARGS)"
 
+# Evaluate a frozen checkpoint (win/rd, tenpai@draw, deal-ins, bootstrap CIs).
+# Usage: make docker-rl-eval ARGS="bc_runs/<run>/latest.pt --opponents shanten"
+docker-rl-eval: docker-rl-image
+	$(DOCKER_RL_RUN) bash -c "$(DOCKER_PY_PATH) python examples/washizu_eval.py $(ARGS)"
+
+# Forgetting odometer: drift of fine-tune checkpoints from their BC init.
+# Usage: make docker-rl-drift ARGS="rl_runs/<run> --init bc_runs/<run>/latest.pt --bc-data bc_data/<dataset>"
+docker-rl-drift: docker-rl-image
+	$(DOCKER_RL_BC_RUN) bash -c "$(DOCKER_PY_PATH) python examples/washizu_bc_drift.py $(ARGS)"
+
 cpp-fmt:
 	clang-format -i include/mjx/*.h include/mjx/*.cpp
 	clang-format -i include/mjx/internal/*.h include/mjx/internal/*.cpp
@@ -138,4 +148,4 @@ py-check:
 	flake8 --config pyproject.toml --ignore E203,E501,W503 mjx # tests_py examples scripts
 	# mypy --config pyproject.toml mjx
 
-.PHONY: clean cpp-build cpp-test cpp-fmt docker-cpp-image docker-cpp-build docker-cpp-test docker-py-replay docker-rl-image docker-rl-train docker-rl-plot docker-rl-bc-data docker-rl-bc-train py-fmt py-check py-test
+.PHONY: clean cpp-build cpp-test cpp-fmt docker-cpp-image docker-cpp-build docker-cpp-test docker-py-replay docker-rl-image docker-rl-train docker-rl-plot docker-rl-bc-data docker-rl-bc-train docker-rl-eval docker-rl-drift py-fmt py-check py-test

@@ -75,7 +75,9 @@ endif
 	$(DOCKER_PY_RUN) bash -c "$(DOCKER_PY_PATH) python examples/washizu_replay.py $(RECORD)"
 
 DOCKER_RL_IMAGE = mjx-rl
-DOCKER_RL_RUN = docker run --rm -v $(CURDIR):/work -e HOME=/tmp --user $(shell id -u):$(shell id -g) $(DOCKER_RL_IMAGE)
+# Single-thread torch: the policy MLP is tiny, so OMP worker threads only add
+# sync overhead (measured 1.36 -> 3.0 games/s) and starve concurrent runs.
+DOCKER_RL_RUN = docker run --rm -v $(CURDIR):/work -e HOME=/tmp -e OMP_NUM_THREADS=1 -e MKL_NUM_THREADS=1 --user $(shell id -u):$(shell id -g) $(DOCKER_RL_IMAGE)
 
 # Build the RL training image (mjx-py + PyTorch CPU)
 docker-rl-image: docker-py-image

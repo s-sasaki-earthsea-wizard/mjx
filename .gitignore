@@ -22,6 +22,8 @@ dist
 .cache
 
 rl_runs/
+bc_data/
+bc_runs/
 
 .ipynb_checkpoints
 workspace/suphx-reward-shaping/resources/*

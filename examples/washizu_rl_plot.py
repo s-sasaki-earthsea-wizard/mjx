@@ -2,9 +2,9 @@
 
 Reads <run-dir>/metrics.jsonl and writes <run-dir>/learning_curve.png with:
 - moving-average return and rank
-- policy entropy
+- policy entropy (raw and, when present, normalized by log #legal actions)
 - deal-in rate per round, split into all deal-ins and deal-ins into a
-  fully visible (all-transparent) hand
+  fully visible (all-transparent) hand, plus win rate and tenpai-at-draw rate
 
 Usage (inside the mjx-rl container):
     PYTHONPATH=/work:/work/docker-build/pylib \
@@ -79,7 +79,14 @@ def main() -> None:
     ax.set_xlabel("game")
 
     ax = axes[1][0]
-    ax.plot(games[offset:], rolling_mean([r["entropy"] for r in records], w))
+    ax.plot(games[offset:], rolling_mean([r["entropy"] for r in records], w), label="entropy")
+    if all("entropy_norm" in r for r in records):
+        ax.plot(
+            games[offset:],
+            rolling_mean([r["entropy_norm"] for r in records], w),
+            label="normalized (H / log #legal)",
+        )
+        ax.legend()
     ax.set_title("policy entropy (moving avg)")
     ax.set_xlabel("game")
 
@@ -101,6 +108,17 @@ def main() -> None:
         label="wins / round",
         linestyle="--",
     )
+    if all("draws" in r for r in records):
+        ax.plot(
+            games[offset:],
+            rolling_rate(
+                [r["tenpais_at_draw"] for r in records],
+                [r["draws"] for r in records],
+                w,
+            ),
+            label="tenpai at draw",
+            linestyle=":",
+        )
     ax.set_title("Washizu round rates (windowed)")
     ax.set_xlabel("game")
     ax.legend()

@@ -11,7 +11,15 @@ under --out-dir.
 Besides the return and final rank, Washizu-specific defensive metrics are
 tracked per round terminal: deal-ins by the learner and, among them, deal-ins
 into a winner whose closed hand was fully transparent (i.e. the wait was in
-principle visible to the discarder).
+principle visible to the discarder), plus the learner's tenpai state at
+exhaustive draws (distinguishes "cannot win" from "cannot even reach tenpai").
+
+Curriculum support: --opponents takes either a single agent name (three
+copies) or three comma-separated names (e.g. random,random,shanten). Mixed
+opponents are shuffled across seats every game unless --no-seat-shuffle.
+--init-from warm-starts the policy from a checkpoint; the optimizer and the
+return baseline always start fresh (the baseline is stage-specific, carrying
+it across a curriculum change would bias early advantages).
 
 Usage (inside the mjx-rl container):
     PYTHONPATH=/work:/work/docker-build/pylib \
@@ -70,14 +78,19 @@ class TrainEnv:
     ) -> None:
         assert len(opponent_agents) == 3
         self.target_player = "player_0"
-        self.opponent_agents = {
-            f"player_{i + 1}": agent for i, agent in enumerate(opponent_agents)
-        }
+        self.set_opponents(opponent_agents)
         self.reward_type = reward_type
         self.feature_type = feature_type
         self.mjx_env = mjx.MjxEnv()
         self.curr_obs_dict: Dict[str, mjx.Observation] = {}
         self.round_stats: Dict[str, int] = {}
+
+    def set_opponents(self, opponent_agents: List[mjx.Agent]) -> None:
+        """Assign the three opponents to seats player_1..player_3."""
+        assert len(opponent_agents) == 3
+        self.opponent_agents = {
+            f"player_{i + 1}": agent for i, agent in enumerate(opponent_agents)
+        }
 
     def reset(self, seed: int) -> Tuple[np.ndarray, np.ndarray]:
         self.round_stats = {
@@ -85,6 +98,8 @@ class TrainEnv:
             "deal_ins": 0,
             "deal_ins_fully_visible": 0,
             "wins": 0,
+            "draws": 0,
+            "tenpais_at_draw": 0,
         }
         self.curr_obs_dict = self.mjx_env.reset(seed=seed)
         self._advance_opponents()
@@ -126,6 +141,11 @@ class TrainEnv:
         players = list(state.public_observation.player_ids)
         target_seat = players.index(self.target_player)
         self.round_stats["rounds"] += 1
+        if not state.round_terminal.wins:
+            self.round_stats["draws"] += 1
+            tenpais = state.round_terminal.no_winner.tenpais
+            if any(t.who == target_seat for t in tenpais):
+                self.round_stats["tenpais_at_draw"] += 1
         for win in state.round_terminal.wins:
             if win.who == target_seat:
                 self.round_stats["wins"] += 1
@@ -149,6 +169,7 @@ class REINFORCEAgent:
         self.opt = opt
         self.log_probs: List[torch.Tensor] = []
         self.entropies: List[float] = []
+        self.norm_entropies: List[float] = []
 
     def act(self, feature: np.ndarray, action_mask: np.ndarray) -> int:
         feature_t = torch.from_numpy(feature).flatten().float()
@@ -158,20 +179,29 @@ class REINFORCEAgent:
         dist = Categorical(logits=logits)
         action = dist.sample()
         self.log_probs.append(dist.log_prob(action))
-        self.entropies.append(float(dist.entropy().item()))
+        entropy = float(dist.entropy().item())
+        self.entropies.append(entropy)
+        # Entropy normalized by its maximum log(#legal actions), so values are
+        # comparable across steps with different legal action counts. Steps
+        # with a single legal action carry no decision and are skipped.
+        num_legal = int(action_mask.sum())
+        if num_legal > 1:
+            self.norm_entropies.append(entropy / float(np.log(num_legal)))
         assert action_mask[action.item()] == 1
         return int(action.item())
 
-    def update(self, advantage: float) -> Tuple[float, float]:
-        """Run one gradient step; returns (loss, mean entropy) of the game."""
+    def update(self, advantage: float) -> Tuple[float, float, float]:
+        """Run one gradient step; returns (loss, mean entropy, mean normalized entropy)."""
         self.opt.zero_grad()
         loss = -advantage * torch.stack(self.log_probs).sum()
         loss.backward()
         self.opt.step()
         mean_entropy = float(np.mean(self.entropies)) if self.entropies else 0.0
+        mean_norm = float(np.mean(self.norm_entropies)) if self.norm_entropies else 0.0
         self.log_probs = []
         self.entropies = []
-        return float(loss.item()), mean_entropy
+        self.norm_entropies = []
+        return float(loss.item()), mean_entropy, mean_norm
 
 
 def build_model(input_dim: int, hidden_dim: int, num_actions: int) -> nn.Module:
@@ -190,7 +220,27 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--hidden-dim", type=int, default=128)
-    parser.add_argument("--opponent", choices=sorted(OPPONENTS), default="rule-based")
+    parser.add_argument(
+        "--opponents",
+        default="rule-based",
+        help=(
+            "single agent name (three copies) or three comma-separated names,"
+            f" e.g. random,random,shanten; choices: {', '.join(sorted(OPPONENTS))}"
+        ),
+    )
+    parser.add_argument(
+        "--no-seat-shuffle",
+        action="store_true",
+        help="keep the opponent seat assignment fixed instead of shuffling per game",
+    )
+    parser.add_argument(
+        "--init-from",
+        default=None,
+        help=(
+            "warm-start the policy from a checkpoint (.pt state_dict);"
+            " the optimizer and return baseline still start fresh"
+        ),
+    )
     parser.add_argument("--feature-type", default="washizu-v0")
     parser.add_argument("--reward-type", default="game_tenhou_7dan")
     parser.add_argument(
@@ -209,10 +259,23 @@ def main() -> None:
     parser.add_argument("--log-every", type=int, default=20)
     args = parser.parse_args()
 
+    opponent_names = args.opponents.split(",")
+    if len(opponent_names) == 1:
+        opponent_names = opponent_names * 3
+    if len(opponent_names) != 3:
+        parser.error(f"--opponents takes 1 or 3 names, got {len(opponent_names)}")
+    unknown = [name for name in opponent_names if name not in OPPONENTS]
+    if unknown:
+        parser.error(f"unknown opponents: {', '.join(unknown)}")
+
+    opponents_tag = (
+        opponent_names[0] if len(set(opponent_names)) == 1 else "+".join(opponent_names)
+    )
+    warmstart_tag = "-warmstart" if args.init_from else ""
     out_dir = args.out_dir or os.path.join(
         "rl_runs",
         f"{time.strftime('%Y%m%d-%H%M%S')}"
-        f"-{args.feature_type}-vs-{args.opponent}-seed{args.seed}",
+        f"-{args.feature_type}-vs-{opponents_tag}-seed{args.seed}{warmstart_tag}",
     )
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "config.json"), "w") as f:
@@ -222,17 +285,23 @@ def main() -> None:
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
 
-    opponents = [OPPONENTS[args.opponent]() for _ in range(3)]
-    env = TrainEnv(opponents, args.reward_type, args.feature_type)
+    opponents = [(name, OPPONENTS[name]()) for name in opponent_names]
+    shuffle_seats = not args.no_seat_shuffle and len(set(opponent_names)) > 1
+    env = TrainEnv([agent for _, agent in opponents], args.reward_type, args.feature_type)
 
     # Infer dimensions from the first observation
     feature, mask = env.reset(seed=args.seed)
     model = build_model(feature.size, args.hidden_dim, len(mask))
+    if args.init_from:
+        model.load_state_dict(torch.load(args.init_from, map_location="cpu"))
     opt = optim.Adam(model.parameters(), lr=args.lr)
     agent = REINFORCEAgent(model, opt)
     print(
         f"model: {feature.size} -> {args.hidden_dim} -> {len(mask)}"
-        f" | opponent: {args.opponent} | out: {out_dir}",
+        f" | opponents: {','.join(opponent_names)}"
+        f"{' (seat shuffle)' if shuffle_seats else ''}"
+        f"{f' | init: {args.init_from}' if args.init_from else ''}"
+        f" | out: {out_dir}",
         flush=True,
     )
 
@@ -243,6 +312,10 @@ def main() -> None:
     with open(metrics_path, "a") as metrics_f:
         for game in range(args.games):
             game_seed = args.seed + game
+            game_opponents = opponents
+            if shuffle_seats:
+                game_opponents = random.sample(opponents, len(opponents))
+                env.set_opponents([agent_ for _, agent_ in game_opponents])
             feature, mask = env.reset(seed=game_seed)
             done = False
             game_return = 0.0
@@ -257,7 +330,7 @@ def main() -> None:
                 advantage = game_return
             else:
                 advantage = game_return - (baseline if baseline is not None else game_return)
-            loss, entropy = agent.update(advantage)
+            loss, entropy, entropy_norm = agent.update(advantage)
             baseline = (
                 game_return
                 if baseline is None
@@ -277,6 +350,8 @@ def main() -> None:
                 "advantage": round(advantage, 3),
                 "loss": round(loss, 3),
                 "entropy": round(entropy, 4),
+                "entropy_norm": round(entropy_norm, 4),
+                "seats": [name for name, _ in game_opponents],
                 "elapsed_sec": round(time.time() - start, 1),
                 **env.round_stats,
             }

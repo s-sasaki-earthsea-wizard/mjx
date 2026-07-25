@@ -96,6 +96,21 @@ ifndef RUN
 endif
 	$(DOCKER_RL_RUN) bash -c "$(DOCKER_PY_PATH) python examples/washizu_rl_plot.py $(RUN)"
 
+# BC training is batched supervised learning, so unlike the RL loop it
+# benefits from a few OMP threads. Override with BC_THREADS=n.
+BC_THREADS ?= 4
+DOCKER_RL_BC_RUN = docker run --rm -v $(CURDIR):/work -e HOME=/tmp -e OMP_NUM_THREADS=$(BC_THREADS) -e MKL_NUM_THREADS=$(BC_THREADS) --user $(shell id -u):$(shell id -g) $(DOCKER_RL_IMAGE)
+
+# Generate behavior-cloning teacher data from ShantenAgent self-play.
+# Usage: make docker-rl-bc-data ARGS="--games 5000 --seed 42"
+docker-rl-bc-data: docker-rl-image docker-py-build
+	$(DOCKER_RL_RUN) bash -c "$(DOCKER_PY_PATH) python examples/washizu_bc_data.py $(ARGS)"
+
+# Pretrain the policy by behavior cloning on generated teacher data.
+# Usage: make docker-rl-bc-train ARGS="bc_data/<dataset> --epochs 10"
+docker-rl-bc-train: docker-rl-image
+	$(DOCKER_RL_BC_RUN) bash -c "$(DOCKER_PY_PATH) python examples/washizu_bc.py $(ARGS)"
+
 cpp-fmt:
 	clang-format -i include/mjx/*.h include/mjx/*.cpp
 	clang-format -i include/mjx/internal/*.h include/mjx/internal/*.cpp
@@ -123,4 +138,4 @@ py-check:
 	flake8 --config pyproject.toml --ignore E203,E501,W503 mjx # tests_py examples scripts
 	# mypy --config pyproject.toml mjx
 
-.PHONY: clean cpp-build cpp-test cpp-fmt docker-cpp-image docker-cpp-build docker-cpp-test docker-py-replay docker-rl-image docker-rl-train docker-rl-plot py-fmt py-check py-test
+.PHONY: clean cpp-build cpp-test cpp-fmt docker-cpp-image docker-cpp-build docker-cpp-test docker-py-replay docker-rl-image docker-rl-train docker-rl-plot docker-rl-bc-data docker-rl-bc-train py-fmt py-check py-test

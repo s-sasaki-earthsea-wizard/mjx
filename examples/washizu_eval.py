@@ -16,8 +16,17 @@ Policies sample from their masked distribution by default; --greedy
 switches every policy seat to argmax. Model dimensions are inferred
 from the checkpoint, no --hidden-dim needed.
 
-All RNGs (Python, NumPy, torch) are seeded from --seed, so a rerun with
-the same seed and agents reproduces the run exactly.
+The primary metric is expected_return under the reward the agent actually
+optimises (game_tenhou_7dan weights last-place avoidance three times as
+heavily as a first place); mean rank and the per-rank probabilities are
+reported alongside it for interpretation.
+
+Heterogeneous tables cycle through all six seat arrangements (training
+shuffles seats every game, so a fixed arrangement estimates a different
+quantity); --fixed-seats restores the old behaviour. All RNGs (Python,
+NumPy, torch) are seeded from --seed, so a rerun with the same seed and
+agents reproduces the run exactly, and two checkpoints evaluated with the
+same --seed/--games see identical (seed, arrangement) pairs.
 
 Usage (inside the mjx-rl container):
     PYTHONPATH=/work:/work/docker-build/pylib python examples/washizu_eval.py \
@@ -28,6 +37,7 @@ Or via make:
 """
 
 import argparse
+import itertools
 import json
 import os
 import random
@@ -165,6 +175,14 @@ def main() -> None:
         action="store_true",
         help="argmax for every policy seat (rule agents are unaffected)",
     )
+    parser.add_argument(
+        "--fixed-seats",
+        action="store_true",
+        help=(
+            "keep opponents in the seats given by --opponents instead of cycling"
+            " through every arrangement (heterogeneous tables only)"
+        ),
+    )
     parser.add_argument("--feature-type", default="washizu-v0")
     parser.add_argument("--reward-type", default="game_tenhou_7dan")
     parser.add_argument("--bootstrap-iters", type=int, default=10000)
@@ -207,11 +225,27 @@ def main() -> None:
         "draws",
         "tenpais_at_draw",
     ]
+    # Heterogeneous tables cycle through every seat arrangement so the estimate
+    # is not conditional on one of them (training shuffles seats per game). The
+    # cycle is deterministic in the game index, so two checkpoints evaluated
+    # with the same --seed/--games see identical (seed, arrangement) pairs.
+    opponent_agents = [make_opponent(name) for name in opponent_names]
+    arrangements = [list(opponent_agents)]
+    if not args.fixed_seats and len(set(opponent_names)) > 1:
+        arrangements = [list(p) for p in itertools.permutations(opponent_agents)]
+    arrangement_names = [
+        ",".join(opponent_names[opponent_agents.index(a)] for a in arr) for arr in arrangements
+    ]
+
     per_game: Dict[str, List[float]] = {k: [] for k in stat_keys}
     returns: List[float] = []
     seat_rewards: List[Dict[str, int]] = []
+    arrangement_idx: List[int] = []
     start = time.time()
     for game in range(args.games):
+        slot = game % len(arrangements)
+        env.set_opponents(arrangements[slot])
+        arrangement_idx.append(slot)
         feature, mask = env.reset(seed=args.seed + game)
         done = False
         game_return = 0.0
@@ -232,16 +266,36 @@ def main() -> None:
     rng = np.random.default_rng(0)
     arr = {k: np.asarray(v, dtype=np.float64) for k, v in per_game.items()}
     ranks = np.asarray([REWARD_TO_RANK[int(r)] for r in returns], dtype=np.float64)
+    ret = np.asarray(returns, dtype=np.float64)
 
+    lo, hi = bootstrap_ci(ret, args.bootstrap_iters, rng)
     summary = {
         "model": args.model,
         "opponents": opponent_names,
+        "seat_arrangements": arrangement_names,
         "greedy": args.greedy,
         "games": args.games,
         "seed": args.seed,
-        "avg_return": float(np.mean(returns)),
+        # Primary metric: expected return under the reward the agent optimises.
+        "expected_return": {"value": float(ret.mean()), "ci95": [lo, hi]},
+        "avg_return": float(ret.mean()),
         "rank_dist": {str(r): int((ranks == r).sum()) for r in (1, 2, 3, 4)},
     }
+    summary["rank_prob"] = {}
+    for r in (1, 2, 3, 4):
+        ind = (ranks == r).astype(np.float64)
+        lo, hi = bootstrap_ci(ind, args.bootstrap_iters, rng)
+        summary["rank_prob"][str(r)] = {"value": float(ind.mean()), "ci95": [lo, hi]}
+    if len(arrangements) > 1:
+        idx = np.asarray(arrangement_idx)
+        summary["per_arrangement"] = {
+            arrangement_names[i]: {
+                "games": int((idx == i).sum()),
+                "expected_return": float(ret[idx == i].mean()),
+                "mean_rank": float(ranks[idx == i].mean()),
+            }
+            for i in range(len(arrangements))
+        }
     for name, (num, den) in {
         "win_per_round": (arr["wins"], arr["rounds"]),
         "deal_in_per_round": (arr["deal_ins"], arr["rounds"]),

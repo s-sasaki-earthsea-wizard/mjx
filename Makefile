@@ -111,8 +111,9 @@ docker-rl-bc-data: docker-rl-image docker-py-build
 docker-rl-bc-train: docker-rl-image
 	$(DOCKER_RL_BC_RUN) bash -c "$(DOCKER_PY_PATH) python examples/washizu_bc.py $(ARGS)"
 
-# Evaluate a frozen checkpoint (win/rd, tenpai@draw, deal-ins, bootstrap CIs).
+# Evaluate a frozen checkpoint or rule agent (win/rd, tenpai@draw, deal-ins, bootstrap CIs).
 # Usage: make docker-rl-eval ARGS="bc_runs/<run>/latest.pt --opponents shanten"
+# Bot reference point: make docker-rl-eval ARGS="shanten --opponents washizu-defensive"
 docker-rl-eval: docker-rl-image
 	$(DOCKER_RL_RUN) bash -c "$(DOCKER_PY_PATH) python examples/washizu_eval.py $(ARGS)"
 

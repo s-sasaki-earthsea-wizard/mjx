@@ -1,30 +1,38 @@
-"""Frozen-policy evaluation for Washizu checkpoints.
+"""Frozen-policy evaluation for Washizu checkpoints and rule agents.
 
-Plays --games full games with the checkpoint driving player_0 (no
+Plays --games full games with the evaluated agent driving player_0 (no
 learning) and reports the Washizu metrics used by the issue #14 gates:
 win/round, tenpai@draw, deal-ins (incl. into fully visible hands),
 mean rank and the rank distribution, each with a game-level bootstrap
 95% CI. Per-seat mean ranks are reported to expose seat bias.
 
-Opponents are named rule agents or other checkpoints: any --opponents
-entry ending in .pt is loaded as a frozen policy (so BC-vs-BC symmetry
-checks are just --opponents path.pt,path.pt,path.pt). Policies sample
-from their masked distribution by default; --greedy switches every
-policy seat to argmax. Model dimensions are inferred from the
-checkpoint, no --hidden-dim needed.
+The player_0 slot takes either a .pt checkpoint or a rule agent name,
+so the scripted bots can be measured on the same ladder as the learned
+policies (reference points such as "where does ShantenAgent itself land
+against washizu-defensive x3"). Opponents accept the same two forms:
+any --opponents entry ending in .pt is loaded as a frozen policy (so
+BC-vs-BC symmetry checks are just --opponents path.pt,path.pt,path.pt).
+Policies sample from their masked distribution by default; --greedy
+switches every policy seat to argmax. Model dimensions are inferred
+from the checkpoint, no --hidden-dim needed.
+
+All RNGs (Python, NumPy, torch) are seeded from --seed, so a rerun with
+the same seed and agents reproduces the run exactly.
 
 Usage (inside the mjx-rl container):
     PYTHONPATH=/work:/work/docker-build/pylib python examples/washizu_eval.py \
         bc_runs/<run>/latest.pt --opponents shanten --games 300
 Or via make:
     make docker-rl-eval ARGS="bc_runs/<run>/latest.pt --opponents shanten"
+    make docker-rl-eval ARGS="shanten --opponents washizu-defensive"
 """
 
 import argparse
 import json
 import os
+import random
 import time
-from typing import Dict, List, Tuple
+from typing import Callable, Dict, List, Tuple
 
 import numpy as np
 import torch
@@ -77,6 +85,42 @@ class PolicyAgent(mjx.Agent):
         return mjx.Action.select_from(idx, observation.legal_actions())
 
 
+def make_actor(
+    spec: str, feature_type: str, greedy: bool
+) -> Callable[["TrainEnv", np.ndarray, np.ndarray], int]:
+    """Build the action source driving player_0.
+
+    Args:
+        spec: Checkpoint path ending in ``.pt``, or a name from ``OPPONENTS``.
+        feature_type: Feature set the checkpoint expects.
+        greedy: Take the argmax instead of sampling (checkpoints only;
+            rule agents keep their own tie-breaking).
+
+    Returns:
+        Callable taking ``(env, feature, action_mask)`` and returning the
+        action index to play.
+
+    Raises:
+        ValueError: If ``spec`` is neither a checkpoint nor a known agent.
+    """
+    if spec.endswith(".pt"):
+        model = load_policy(spec)
+
+        def act_policy(env: "TrainEnv", feature: np.ndarray, mask: np.ndarray) -> int:
+            return policy_action_idx(model, feature, mask, greedy)
+
+        return act_policy
+
+    if spec not in OPPONENTS:
+        raise ValueError(f"unknown agent: {spec}")
+    agent = OPPONENTS[spec]()
+
+    def act_bot(env: "TrainEnv", feature: np.ndarray, mask: np.ndarray) -> int:
+        return agent.act(env.curr_obs_dict[env.target_player]).to_idx()
+
+    return act_bot
+
+
 def bootstrap_ci(
     per_game: np.ndarray, iters: int, rng: np.random.Generator
 ) -> Tuple[float, float]:
@@ -98,7 +142,13 @@ def ratio_bootstrap_ci(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("model", help="checkpoint (.pt state_dict) evaluated as player_0")
+    parser.add_argument(
+        "model",
+        help=(
+            "agent evaluated as player_0: a .pt state_dict, or a rule agent"
+            f" name ({', '.join(sorted(OPPONENTS))}) for a reference point"
+        ),
+    )
     parser.add_argument("--games", type=int, default=300)
     parser.add_argument("--seed", type=int, default=100000, help="first game seed")
     parser.add_argument(
@@ -110,13 +160,21 @@ def main() -> None:
             " are loaded as frozen policies"
         ),
     )
-    parser.add_argument("--greedy", action="store_true", help="argmax for every policy seat")
+    parser.add_argument(
+        "--greedy",
+        action="store_true",
+        help="argmax for every policy seat (rule agents are unaffected)",
+    )
     parser.add_argument("--feature-type", default="washizu-v0")
     parser.add_argument("--reward-type", default="game_tenhou_7dan")
     parser.add_argument("--bootstrap-iters", type=int, default=10000)
     parser.add_argument("--out", default=None, help="write the summary JSON here")
     parser.add_argument("--log-every", type=int, default=100)
     args = parser.parse_args()
+
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
 
     opponent_names = args.opponents.split(",")
     if len(opponent_names) == 1:
@@ -131,7 +189,10 @@ def main() -> None:
             parser.error(f"unknown opponent: {name}")
         return OPPONENTS[name]()
 
-    model = load_policy(args.model)
+    try:
+        actor = make_actor(args.model, args.feature_type, args.greedy)
+    except ValueError as exc:
+        parser.error(str(exc))
     env = TrainEnv(
         [make_opponent(name) for name in opponent_names],
         args.reward_type,
@@ -155,7 +216,7 @@ def main() -> None:
         done = False
         game_return = 0.0
         while not done:
-            action = policy_action_idx(model, feature, mask, args.greedy)
+            action = actor(env, feature, mask)
             feature, mask, reward, done = env.step(action)
             game_return += reward
         returns.append(game_return)

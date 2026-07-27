@@ -33,4 +33,7 @@ workspace/suphx-reward-shaping/check/*
 .DS_Store
 .vscode/
 .python_version
+.env
+.env.*
+!.env.example
 washizu_logs/

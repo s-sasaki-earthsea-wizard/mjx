@@ -75,9 +75,16 @@ endif
 	$(DOCKER_PY_RUN) bash -c "$(DOCKER_PY_PATH) python examples/washizu_replay.py $(RECORD)"
 
 DOCKER_RL_IMAGE = mjx-rl
+# Pass WANDB_NETRC only for commands that need W&B authentication. The
+# credential file is mounted read-only at runtime and is never copied into
+# the image or passed as an environment variable.
+WANDB_NETRC ?=
+comma := ,
+WANDB_NETRC_PATH = $(abspath $(patsubst ~/%,$(HOME)/%,$(WANDB_NETRC)))
+WANDB_AUTH_ARGS = $(if $(strip $(WANDB_NETRC)),--mount type=bind$(comma)src=$(WANDB_NETRC_PATH)$(comma)dst=/run/secrets/wandb-netrc$(comma)readonly -e NETRC=/run/secrets/wandb-netrc)
 # Single-thread torch: the policy MLP is tiny, so OMP worker threads only add
 # sync overhead (measured 1.36 -> 3.0 games/s) and starve concurrent runs.
-DOCKER_RL_RUN = docker run --rm -v $(CURDIR):/work -e HOME=/tmp -e OMP_NUM_THREADS=1 -e MKL_NUM_THREADS=1 --user $(shell id -u):$(shell id -g) $(DOCKER_RL_IMAGE)
+DOCKER_RL_RUN = docker run --rm -v $(CURDIR):/work $(WANDB_AUTH_ARGS) -e HOME=/tmp -e OMP_NUM_THREADS=1 -e MKL_NUM_THREADS=1 --user $(shell id -u):$(shell id -g) $(DOCKER_RL_IMAGE)
 
 # Build the RL training image (mjx-py + PyTorch CPU)
 docker-rl-image: docker-py-image
@@ -85,8 +92,23 @@ docker-rl-image: docker-py-image
 
 # Train the Washizu REINFORCE agent.
 # Usage: make docker-rl-train ARGS="--games 1000 --seed 42"
+# Online W&B:
+#   make docker-rl-train WANDB_NETRC=~/.config/wandb/mjx.netrc ARGS="--wandb-mode online"
+# Offline W&B (no credential mount needed):
+#   make docker-rl-train ARGS="--wandb-mode offline"
 docker-rl-train: docker-rl-image docker-py-build
 	$(DOCKER_RL_RUN) bash -c "$(DOCKER_PY_PATH) python examples/washizu_rl.py $(ARGS)"
+
+# Upload one or more offline W&B runs after training.
+# Usage: make docker-rl-wandb-sync RUN=rl_runs/<run>/wandb WANDB_NETRC=~/.config/wandb/mjx.netrc
+docker-rl-wandb-sync: docker-rl-image
+ifndef RUN
+	$(error RUN is not set. Usage: make docker-rl-wandb-sync RUN=rl_runs/<run>/wandb WANDB_NETRC=~/.config/wandb/mjx.netrc)
+endif
+ifeq ($(strip $(WANDB_NETRC)),)
+	$(error WANDB_NETRC is not set)
+endif
+	$(DOCKER_RL_RUN) wandb sync $(RUN)
 
 # Plot learning curves from a training run's metrics.jsonl.
 # Usage: make docker-rl-plot RUN=rl_runs/<run-name>
@@ -149,4 +171,4 @@ py-check:
 	flake8 --config pyproject.toml --ignore E203,E501,W503 mjx # tests_py examples scripts
 	# mypy --config pyproject.toml mjx
 
-.PHONY: clean cpp-build cpp-test cpp-fmt docker-cpp-image docker-cpp-build docker-cpp-test docker-py-replay docker-rl-image docker-rl-train docker-rl-plot docker-rl-bc-data docker-rl-bc-train docker-rl-eval docker-rl-drift py-fmt py-check py-test
+.PHONY: clean cpp-build cpp-test cpp-fmt docker-cpp-image docker-cpp-build docker-cpp-test docker-py-replay docker-rl-image docker-rl-train docker-rl-wandb-sync docker-rl-plot docker-rl-bc-data docker-rl-bc-train docker-rl-eval docker-rl-drift py-fmt py-check py-test

@@ -8,8 +8,10 @@ strongly; disable with --no-baseline to recover raw-return REINFORCE.
 --entropy-beta adds an entropy bonus to the loss (beta * sum of step
 entropies) against premature determinism; for the first --grad-norm-games
 games the policy/entropy gradient norms are logged separately so the
-bonus scale can be sanity-checked. Writes one JSONL metrics line per
-game and periodic model checkpoints under --out-dir.
+bonus scale can be sanity-checked. Writes one JSONL metrics line per game
+and periodic model checkpoints under --out-dir. Optional W&B logging mirrors
+numeric metrics and checkpoints while keeping JSONL as the durable fallback
+if W&B is unavailable.
 
 Besides the return and final rank, Washizu-specific defensive metrics are
 tracked per round terminal: deal-ins by the learner and, among them, deal-ins
@@ -29,14 +31,18 @@ Usage (inside the mjx-rl container):
         python examples/washizu_rl.py --games 1000 --seed 42
 Or via make:
     make docker-rl-train ARGS="--games 1000 --seed 42"
+With online W&B and a runtime-only credential mount:
+    make docker-rl-train WANDB_NETRC=~/.config/wandb/mjx.netrc \
+        ARGS="--games 1000 --wandb-mode online"
 """
 
 import argparse
 import json
 import os
 import random
+import sys
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -58,6 +64,106 @@ TRANSPARENT_COPIES = 3  # copies 0-2 of each tile type are transparent
 
 # game_tenhou_7dan terminal rewards keyed by final rank
 REWARD_TO_RANK = {90: 1, 45: 2, 0: 3, -135: 4}
+
+
+class WandbLogger:
+    """Best-effort W&B mirror that never interrupts local training."""
+
+    def __init__(
+        self,
+        mode: str,
+        project: str,
+        entity: Optional[str],
+        name: Optional[str],
+        group: Optional[str],
+        tags: List[str],
+        config: Dict[str, Any],
+        out_dir: str,
+        log_artifacts: bool,
+    ) -> None:
+        self._wandb: Optional[Any] = None
+        self._run: Optional[Any] = None
+        self._log_artifacts = log_artifacts
+        if mode == "disabled":
+            return
+
+        try:
+            import wandb
+
+            self._wandb = wandb
+            self._run = wandb.init(
+                project=project,
+                entity=entity,
+                name=name,
+                group=group,
+                tags=tags or None,
+                config=config,
+                mode=mode,
+                dir=os.path.abspath(out_dir),
+                settings=wandb.Settings(disable_code=True),
+            )
+            self._run.define_metric("game")
+            self._run.define_metric("*", step_metric="game")
+        except Exception as exc:
+            self._disable("initialization", exc)
+
+    def _disable(self, operation: str, exc: Exception) -> None:
+        print(
+            f"warning: W&B {operation} failed ({type(exc).__name__}); " "JSONL logging continues",
+            file=sys.stderr,
+            flush=True,
+        )
+        if self._run is not None:
+            try:
+                self._run.finish(exit_code=1)
+            except Exception:
+                pass
+        self._run = None
+
+    def log_metrics(self, record: Dict[str, Any]) -> None:
+        if self._run is None:
+            return
+        payload = {
+            key: value
+            for key, value in record.items()
+            if value is not None and isinstance(value, (int, float))
+        }
+        try:
+            self._run.log(payload)
+        except Exception as exc:
+            self._disable("metric logging", exc)
+
+    def log_checkpoint(self, checkpoint_path: str, game: int, final: bool) -> None:
+        if self._run is None or self._wandb is None or not self._log_artifacts:
+            return
+        try:
+            artifact = self._wandb.Artifact(
+                name=f"{self._run.id}-policy",
+                type="model",
+                metadata={"game": game, "final": final},
+            )
+            artifact.add_file(checkpoint_path, name=os.path.basename(checkpoint_path))
+            aliases = ["latest", f"game-{game}"]
+            if final:
+                aliases.append("final")
+            self._run.log_artifact(artifact, aliases=aliases)
+        except Exception as exc:
+            self._disable("artifact logging", exc)
+
+    def finish(self) -> None:
+        if self._run is None:
+            return
+        try:
+            self._run.finish()
+        except Exception as exc:
+            print(
+                f"warning: W&B shutdown failed ({type(exc).__name__}); "
+                "local outputs are complete",
+                file=sys.stderr,
+                flush=True,
+            )
+        finally:
+            self._run = None
 
 
 def is_transparent(tile_id: int) -> bool:
@@ -311,6 +417,27 @@ def main() -> None:
     parser.add_argument("--out-dir", default=None, help="default: rl_runs/<auto>")
     parser.add_argument("--checkpoint-every", type=int, default=200)
     parser.add_argument("--log-every", type=int, default=20)
+    parser.add_argument(
+        "--wandb-mode",
+        choices=("disabled", "online", "offline"),
+        default="disabled",
+        help="W&B mode; disabled keeps the current JSONL-only behavior",
+    )
+    parser.add_argument("--wandb-project", default="mjx-washizu")
+    parser.add_argument("--wandb-entity", default=None)
+    parser.add_argument("--wandb-name", default=None)
+    parser.add_argument("--wandb-group", default=None)
+    parser.add_argument(
+        "--wandb-tags",
+        default="",
+        help="comma-separated W&B run tags",
+    )
+    parser.add_argument(
+        "--wandb-artifacts",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="upload periodic checkpoints as W&B artifacts when W&B is enabled",
+    )
     args = parser.parse_args()
 
     opponent_names = args.opponents.split(",")
@@ -332,8 +459,6 @@ def main() -> None:
         f"-{args.feature_type}-vs-{opponents_tag}-seed{args.seed}{warmstart_tag}",
     )
     os.makedirs(out_dir, exist_ok=True)
-    with open(os.path.join(out_dir, "config.json"), "w") as f:
-        json.dump(vars(args) | {"out_dir": out_dir}, f, indent=2)
 
     random.seed(args.seed)
     np.random.seed(args.seed)
@@ -350,6 +475,27 @@ def main() -> None:
         model.load_state_dict(torch.load(args.init_from, map_location="cpu"))
     opt = optim.Adam(model.parameters(), lr=args.lr)
     agent = REINFORCEAgent(model, opt, entropy_beta=args.entropy_beta)
+    wandb_tags = [tag.strip() for tag in args.wandb_tags.split(",") if tag.strip()]
+    run_config = vars(args) | {
+        "out_dir": out_dir,
+        "opponent_names": opponent_names,
+        "shuffle_seats": shuffle_seats,
+        "model_input_dim": feature.size,
+        "num_actions": len(mask),
+    }
+    with open(os.path.join(out_dir, "config.json"), "w") as f:
+        json.dump(run_config, f, indent=2)
+    wandb_logger = WandbLogger(
+        mode=args.wandb_mode,
+        project=args.wandb_project,
+        entity=args.wandb_entity,
+        name=args.wandb_name,
+        group=args.wandb_group,
+        tags=wandb_tags,
+        config=run_config,
+        out_dir=out_dir,
+        log_artifacts=args.wandb_artifacts,
+    )
     print(
         f"model: {feature.size} -> {args.hidden_dim} -> {len(mask)}"
         f" | opponents: {','.join(opponent_names)}"
@@ -397,6 +543,16 @@ def main() -> None:
             avg_return = (
                 game_return if avg_return is None else avg_return * 0.99 + game_return * 0.01
             )
+            elapsed_sec = time.time() - start
+            games_per_sec = (game + 1) / max(elapsed_sec, 1e-9)
+            rounds = env.round_stats["rounds"]
+            draws = env.round_stats["draws"]
+            deal_in_rate = env.round_stats["deal_ins"] / rounds if rounds else 0.0
+            deal_in_fully_visible_rate = (
+                env.round_stats["deal_ins_fully_visible"] / rounds if rounds else 0.0
+            )
+            win_rate = env.round_stats["wins"] / rounds if rounds else 0.0
+            tenpai_at_draw_rate = env.round_stats["tenpais_at_draw"] / draws if draws else 0.0
             record = {
                 "game": game,
                 "seed": game_seed,
@@ -414,26 +570,33 @@ def main() -> None:
                     if k in update_info
                 },
                 "seats": [name for name, _ in game_opponents],
-                "elapsed_sec": round(time.time() - start, 1),
+                "elapsed_sec": round(elapsed_sec, 1),
+                "games_per_sec": round(games_per_sec, 4),
+                "deal_in_rate": round(deal_in_rate, 4),
+                "deal_in_fully_visible_rate": round(deal_in_fully_visible_rate, 4),
+                "win_rate": round(win_rate, 4),
+                "tenpai_at_draw_rate": round(tenpai_at_draw_rate, 4),
                 **env.round_stats,
             }
             metrics_f.write(json.dumps(record) + "\n")
             metrics_f.flush()
+            wandb_logger.log_metrics(record)
 
             if game % args.log_every == 0:
-                games_per_sec = (game + 1) / (time.time() - start)
                 print(
                     f"game {game}: avg_return={avg_return:.1f}"
                     f" entropy={entropy:.3f} games/s={games_per_sec:.2f}",
                     flush=True,
                 )
             if (game + 1) % args.checkpoint_every == 0 or game + 1 == args.games:
-                torch.save(
-                    model.state_dict(),
-                    os.path.join(out_dir, f"ckpt_{game + 1:06d}.pt"),
-                )
+                checkpoint_path = os.path.join(out_dir, f"ckpt_{game + 1:06d}.pt")
+                torch.save(model.state_dict(), checkpoint_path)
                 torch.save(model.state_dict(), os.path.join(out_dir, "latest.pt"))
+                wandb_logger.log_checkpoint(
+                    checkpoint_path, game + 1, final=game + 1 == args.games
+                )
 
+    wandb_logger.finish()
     print(f"done: {args.games} games, metrics -> {metrics_path}", flush=True)
 
 
